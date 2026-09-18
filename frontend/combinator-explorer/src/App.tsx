@@ -1,9 +1,13 @@
+import { render } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { GoldenLayout, LayoutConfig } from 'golden-layout';
 import 'golden-layout/dist/css/goldenlayout-base.css';
 import 'golden-layout/dist/css/themes/goldenlayout-dark-theme.css';
 import init from './wasm/lexor_api.js';
+import { useStore } from './store';
 import { defaultLayoutConfig } from './config/layoutConfig';
+import { TopBar } from './components/TopBar';
+import { WorksheetPanel } from './panels/WorksheetPanel';
 
 const LAYOUT_STORAGE_KEY = 'lexor-layout-storage';
 
@@ -16,6 +20,15 @@ export function App() {
     useEffect(() => {
         if (!containerRef.current) return;
         const layout = new GoldenLayout(containerRef.current);
+
+        layout.registerComponentFactoryFunction('Worksheet', (container) => {
+            const sourceId = (container.initialState as any)?.sourceId ?? 1;
+            render(<WorksheetPanel sourceId={sourceId} layout={layout} />, container.element);
+            container.on('destroy', () => {
+                render(null, container.element);
+                useStore.getState().removeSource(sourceId);
+            });
+        });
 
         let configToLoad: LayoutConfig = defaultLayoutConfig;
         const savedLayout = localStorage.getItem(LAYOUT_STORAGE_KEY);
@@ -38,6 +51,12 @@ export function App() {
 
         layoutRef.current = layout;
 
+        layout.on('stateChanged', () => {
+            if (layout.isInitialised) {
+                localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout.saveLayout()));
+            }
+        });
+
         const handleResize = () => layout.updateRootSize();
         window.addEventListener('resize', handleResize);
 
@@ -49,6 +68,10 @@ export function App() {
 
     return (
         <div className="flex flex-col w-screen h-screen bg-[#1e1e1e] overflow-hidden">
+            <TopBar onAddWorksheet={() => {
+                const id = useStore.getState().addSource('Ski');
+                layoutRef.current?.addComponent('Worksheet', { sourceId: id }, `Worksheet #${id}`);
+            }} />
             <div ref={containerRef} className="flex-1 w-full relative min-h-0" />
         </div>
     );

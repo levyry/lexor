@@ -6,6 +6,13 @@ export const defaultLayoutConfig: LayoutConfig = {
     },
     root: {
         type: 'row',
-        content: []
+        content: [
+            {
+                type: 'component',
+                componentType: 'Worksheet',
+                title: 'Worksheet #1',
+                componentState: { sourceId: 1 }
+            }
+        ]
     }
 };

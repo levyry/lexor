@@ -8,6 +8,8 @@ import { useStore } from './store';
 import { defaultLayoutConfig } from './config/layoutConfig';
 import { TopBar } from './components/TopBar';
 import { WorksheetPanel } from './panels/WorksheetPanel';
+import { AstGraphPanel } from './panels/AstGraphPanel';
+import { PathsGraphPanel } from './panels/PathsGraphPanel';
 
 const LAYOUT_STORAGE_KEY = 'lexor-layout-storage';
 
@@ -30,6 +32,20 @@ export function App() {
             });
         });
 
+        const OTHER_PANELS = { AstGraph: AstGraphPanel, PathsGraph: PathsGraphPanel };
+
+        Object.entries(OTHER_PANELS).forEach(([name, Component]) => {
+            layout.registerComponentFactoryFunction(name, (container) => {
+                const state = container.initialState as any;
+                const sourceId = state?.sourceId ?? 1;
+                const panelId = state?.panelId ?? Math.random().toString(36).slice(2);
+
+                const Comp = Component as any;
+
+                render(<Comp sourceId={sourceId} panelId={panelId} />, container.element);
+                container.on('destroy', () => render(null, container.element));
+            });
+        });
         let configToLoad: LayoutConfig = defaultLayoutConfig;
         const savedLayout = localStorage.getItem(LAYOUT_STORAGE_KEY);
 

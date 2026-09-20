@@ -10,6 +10,7 @@ import { TopBar } from './components/TopBar';
 import { WorksheetPanel } from './panels/WorksheetPanel';
 import { AstGraphPanel } from './panels/AstGraphPanel';
 import { PathsGraphPanel } from './panels/PathsGraphPanel';
+import { ConverterPanel } from './panels/ConverterPanel';
 
 const LAYOUT_STORAGE_KEY = 'lexor-layout-storage';
 
@@ -32,7 +33,7 @@ export function App() {
             });
         });
 
-        const OTHER_PANELS = { AstGraph: AstGraphPanel, PathsGraph: PathsGraphPanel };
+        const OTHER_PANELS = { AstGraph: AstGraphPanel, PathsGraph: PathsGraphPanel, Converter: ConverterPanel };
 
         Object.entries(OTHER_PANELS).forEach(([name, Component]) => {
             layout.registerComponentFactoryFunction(name, (container) => {

@@ -8,6 +8,10 @@ description.workspace = true
 [dependencies]
 lexor-core = { workspace = true }
 lexor-parser = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+lexor-reducer = { workspace = true }
 
 [lints]
 workspace = true

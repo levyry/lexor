@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ComponentContainer, GoldenLayout } from 'golden-layout';
 import { useStore } from '../store';
 import { getRedexColors, groupStepTokens } from '../graphUtils';
-import { openPanelRight } from '../utils/layoutUtils';
+import { focusOrOpenPanelRight, openPanelRight } from '../utils/layoutUtils';
 import { Codicon } from '../components/Codicon';
 
 export const RenderStepTokens = ({ stepTokens, onTokenHover, onTokenClick, isHoverable, activeTargetId, headRef }: { stepTokens: any[], onTokenHover?: (edgeId: number | null) => void, onTokenClick?: (edgeId: number | null) => void, isHoverable?: boolean, activeTargetId?: number | null, headRef?: any }) => {
@@ -66,13 +66,6 @@ export const RenderStepTokens = ({ stepTokens, onTokenHover, onTokenClick, isHov
     })}</>;
 };
 
-const LAMBDA_DEFS = [
-    { comb: "S", def: "a -> b -> c -> a c(b c)", val: "(\\x.\\y.\\z.x z(y z))" },
-    { comb: "K", def: "a -> b -> a", val: "(\\x.\\y.x)" },
-    { comb: "I", def: "a -> a", val: "(\\x.x)" },
-    { comb: "B", def: "a -> b -> c -> a(b c)", val: "(\\x.\\y.\\z.x(y z))" },
-    { comb: "C", def: "a -> b -> c -> a c b", val: "(\\x.\\y.\\z.x z y)" }
-];
 const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26];
 
 const btnBase = "bg-[#333] hover:bg-[#444] border border-[#555] h-[30px] rounded text-white outline-none focus:border-blue-500 transition-colors cursor-pointer flex items-center justify-center shrink-0";
@@ -83,7 +76,6 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
     const updateSource = useStore(state => state.updateSource);
     const evaluate = useStore(state => state.evaluate);
 
-    const [chainStep, setChainStep] = useState(0);
     const [isFontMenuOpen, setIsFontMenuOpen] = useState(false);
     const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -92,21 +84,33 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
         if (!source) return;
         const timer = setTimeout(() => evaluate(sourceId), 500);
         return () => clearTimeout(timer);
-    }, [source?.skiInput, source?.lambdaInput, source?.kind, source?.skiStrategy, source?.lambdaStrategy, source?.nodeSharing, evaluate, sourceId]);
+    }, [source?.skiInput, source?.skiStrategy, source?.nodeSharing, evaluate, sourceId]);
 
     useEffect(() => {
-        if (source && chainStep >= source.reductionSteps.length) {
-            setChainStep(Math.max(0, source.reductionSteps.length - 1));
+        if (source && (source.selectedChainStep ?? 0) >= source.reductionSteps.length) {
+            updateSource(sourceId, { selectedChainStep: Math.max(0, source.reductionSteps.length - 1) });
         }
-    }, [source?.reductionSteps.length]);
+    }, [source?.reductionSteps.length, source?.selectedChainStep, sourceId, updateSource]);
 
     if (!source) return <div className="p-2 text-red-400 text-base">Source deleted.</div>;
-    const isSki = source.kind === 'Ski';
+
+    const chainStep = Math.min(source.selectedChainStep ?? 0, Math.max(0, source.reductionSteps.length - 1));
 
     const handleAddView = (val: string) => {
         const titles: Record<string, string> = { AstGraph: 'AST Graph', PathsGraph: 'State Space Graph', Converter: 'Conversion' };
         openPanelRight(layout, val, { sourceId, panelId: Math.random().toString(36).slice(2) }, `${titles[val]} (Worksheet #${sourceId})`, container);
         setIsAddMenuOpen(false);
+    };
+
+    const handleOpenConversion = () => {
+        focusOrOpenPanelRight(
+            layout,
+            'Converter',
+            sourceId,
+            { sourceId, panelId: Math.random().toString(36).slice(2) },
+            `Conversion (Worksheet #${sourceId})`,
+            container
+        );
     };
 
     const renderStepTokens = (stepTokens: any[]) => <RenderStepTokens stepTokens={stepTokens} />;
@@ -188,20 +192,24 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
                         </button>
                         {isAddMenuOpen && (
                             <div className="absolute top-full left-0 mt-1 bg-[#252526] border border-[#444] rounded shadow-xl z-50 py-1 min-w-[150px] whitespace-nowrap">
-                                {isSki ? (
-                                    <>
-                                        <div className="px-3 py-1.5 hover:bg-[#094771] hover:text-white cursor-pointer text-gray-300" onMouseDown={(e) => { e.preventDefault(); handleAddView('AstGraph'); }}>AST Graph</div>
-                                        <div className="px-3 py-1.5 hover:bg-[#094771] hover:text-white cursor-pointer text-gray-300" onMouseDown={(e) => { e.preventDefault(); handleAddView('PathsGraph'); }}>State Space Graph</div>
-                                        <div className="px-3 py-1.5 hover:bg-[#094771] hover:text-white cursor-pointer text-gray-300" onMouseDown={(e) => { e.preventDefault(); handleAddView('Converter'); }}>Conversion</div>
-                                    </>
-                                ) : (
-                                    <div className="px-3 py-1.5 text-gray-500 italic">No views available</div>
-                                )}
+                                <div className="px-3 py-1.5 hover:bg-[#094771] hover:text-white cursor-pointer text-gray-300" onMouseDown={(e) => { e.preventDefault(); handleAddView('AstGraph'); }}>AST Graph</div>
+                                <div className="px-3 py-1.5 hover:bg-[#094771] hover:text-white cursor-pointer text-gray-300" onMouseDown={(e) => { e.preventDefault(); handleAddView('PathsGraph'); }}>State Space Graph</div>
+                                <div className="px-3 py-1.5 hover:bg-[#094771] hover:text-white cursor-pointer text-gray-300" onMouseDown={(e) => { e.preventDefault(); handleAddView('Converter'); }}>Conversion</div>
                             </div>
                         )}
                     </div>
 
                     <div className="flex-1" />
+
+                    {/* Quick Conversion Bridge trigger */}
+                    <button
+                        onClick={handleOpenConversion}
+                        className={`${btnBase} px-3 flex items-center gap-1.5 font-mono text-sm`}
+                        title="Open λ ⇄ SKI Conversion Panel"
+                    >
+                        <Codicon name="arrow-swap" className="text-gray-400 shrink-0" />
+                        <span className="whitespace-nowrap">λ ⇄ SKI</span>
+                    </button>
 
                     {/* Settings dropdown */}
                     <div className="relative" ref={settingsMenuRef} onBlur={e => handleMenuBlur(e, () => setIsSettingsOpen(false))}>
@@ -211,64 +219,47 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
                         </button>
                         {isSettingsOpen && (
                             <div className="absolute top-full right-0 mt-1 bg-[#252526] border border-[#444] rounded shadow-xl z-50 py-3 px-3 min-w-[220px] flex flex-col gap-3">
-                                {isSki && (
-                                    <>
-                                        <label htmlFor={`worksheet-share-subtrees-${sourceId}`} className="flex items-center gap-2 cursor-pointer hover:text-white text-gray-300 select-none">
-                                            <input
-                                                id={`worksheet-share-subtrees-${sourceId}`}
-                                                type="checkbox"
-                                                checked={source.nodeSharing}
-                                                onChange={e => updateSource(sourceId, { nodeSharing: e.currentTarget.checked })}
-                                                className="cursor-pointer"
-                                            />
-                                            Share subtrees
-                                        </label>
-                                        <button
-                                            type="button"
-                                            onMouseDown={(e) => {
-                                                e.preventDefault();
-                                                useStore.getState().desugarSkiInput(sourceId);
-                                                setIsSettingsOpen(false);
-                                            }}
-                                            className="w-full text-center px-3 py-1.5 rounded bg-[#333] hover:bg-[#094771] hover:text-white text-gray-200 text-xs font-medium cursor-pointer transition-colors border border-[#444]"
-                                        >
-                                            Desugar to SKI
-                                        </button>
-                                    </>
-                                )}
+                                <label htmlFor={`worksheet-share-subtrees-${sourceId}`} className="flex items-center gap-2 cursor-pointer hover:text-white text-gray-300 select-none">
+                                    <input
+                                        id={`worksheet-share-subtrees-${sourceId}`}
+                                        type="checkbox"
+                                        checked={source.nodeSharing}
+                                        onChange={e => updateSource(sourceId, { nodeSharing: e.currentTarget.checked })}
+                                        className="cursor-pointer"
+                                    />
+                                    Share subtrees
+                                </label>
+                                <button
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        useStore.getState().desugarSkiInput(sourceId);
+                                        setIsSettingsOpen(false);
+                                    }}
+                                    className="w-full text-center px-3 py-1.5 rounded bg-[#333] hover:bg-[#094771] hover:text-white text-gray-200 text-xs font-medium cursor-pointer transition-colors border border-[#444]"
+                                >
+                                    Desugar to SKI
+                                </button>
                                 <div className="flex flex-col gap-1.5">
                                     <span className="text-xs text-gray-500 uppercase font-bold tracking-wider">Strategy</span>
-                                    <select value={isSki ? source.skiStrategy : source.lambdaStrategy} onChange={e => updateSource(sourceId, isSki ? { skiStrategy: e.currentTarget.value } : { lambdaStrategy: e.currentTarget.value })} className={`${selectBase} w-full`}>
-                                        {isSki ? <><option value="WeakHeadNormalForm">WHNF</option><option value="NormalForm">NF</option></> : <><option value="CallByName">CBN</option><option value="CallByValue">CBV</option><option value="NormalOrder">Normal</option></>}
+                                    <select value={source.skiStrategy} onChange={e => updateSource(sourceId, { skiStrategy: e.currentTarget.value })} className={`${selectBase} w-full`}>
+                                        <option value="WeakHeadNormalForm">WHNF</option>
+                                        <option value="NormalForm">NF</option>
                                     </select>
                                 </div>
                             </div>
                         )}
                     </div>
-
-                    {/* Language selector */}
-                    <select value={source.kind} onChange={e => updateSource(sourceId, { kind: e.currentTarget.value as any })} className={`${selectBase} font-bold text-center px-1`}>
-                        <option value="Ski">SKI-calculus</option>
-                        <option value="Lambda">λ-calculus</option>
-                    </select>
                 </div>
-
-                {/* Lambda shortcuts */}
-                {!isSki && (
-                    <div className="flex gap-2">
-                        {LAMBDA_DEFS.map(d => (
-                            <button key={d.comb} onClick={() => useStore.getState().appendLambdaComb(sourceId, d.val)} className={`${btnBase} w-7 font-bold text-base`}>{d.comb}</button>
-                        ))}
-                    </div>
-                )}
 
                 {/* Error alert */}
                 {source.error && <div className="text-red-400 font-mono bg-red-900/20 p-2 rounded border border-red-900">Error: {source.error}</div>}
 
-                {/* Code input */}
+                {/* SKI Code input */}
                 <textarea
-                    value={isSki ? source.skiInput : source.lambdaInput}
-                    onChange={(e) => updateSource(sourceId, { [isSki ? 'skiInput' : 'lambdaInput']: e.currentTarget.value })}
+                    value={source.skiInput}
+                    onChange={(e) => updateSource(sourceId, { skiInput: e.currentTarget.value })}
+                    placeholder="Enter SKI expression (e.g. SKISKI, S(KS)K, (6 * 7) + 15)..."
                     className="w-full bg-[#1e1e1e] border border-[#444] text-[#d4d4d4] p-2 font-mono resize-none focus:outline-none focus:border-blue-500 rounded"
                     style={{ fontSize: `${source.fontSize}px` }}
                     spellcheck={false} rows={2}
@@ -281,7 +272,7 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
                 {source.reductionSteps.map((stepTokens, idx) => (
                     <div key={idx}
                         onClick={() => {
-                            setChainStep(idx);
+                            updateSource(sourceId, { selectedChainStep: idx });
                             const active = useStore.getState().activeGraphBySource[sourceId];
                             if (active) useStore.getState().setGraphStep(active, idx);
                         }}

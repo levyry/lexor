@@ -6,8 +6,6 @@
 - try out and benchmark cranelift backend
 - search whole project for "TODO" strings and clean them up
 - edu module: problems from smullyan book, around 20-30 and a few numeral ones
-- lambda module: gut it, move input part to conversion panel
-- also include naive conversion for comparison
 
 ## Resources
 

@@ -90,7 +90,7 @@ export function App() {
         <div className="flex flex-col w-screen h-screen bg-[#1e1e1e] overflow-hidden">
             <TopBar
                 onAddWorksheet={() => {
-                    const id = useStore.getState().addSource('Ski');
+                    const id = useStore.getState().addSource();
                     if (layoutRef.current) {
                         openPanelRight(layoutRef.current, 'Worksheet', { sourceId: id }, `Worksheet #${id}`);
                     }

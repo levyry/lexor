@@ -1,3 +1,4 @@
+use lexor_core::combinator::CombinatorStats;
 use serde::{Deserialize, Serialize};
 
 use crate::{SourceID, graph::NodeData, visual::RenderToken};
@@ -8,19 +9,32 @@ pub type GraphStep = Vec<NodeData>;
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ReductionResponse {
     pub source_id: SourceID,
-    pub state: ReductionResponseState,
+    pub steps: Option<Vec<ReductionStep>>,
+    pub graph_nodes: Option<Vec<GraphStep>>,
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ReductionResponseState {
-    Ski {
-        steps: Option<Vec<ReductionStep>>,
-        graph_nodes: Option<Vec<GraphStep>>,
-    },
-    Lambda {
-        output: Option<String>,
-    },
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SkiToLambdaResponse {
+    pub source_id: SourceID,
+    pub lambda: Option<String>,
+    pub stats: Option<CombinatorStats>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CompiledSkiVariant {
+    pub ski: Option<String>,
+    pub stats: Option<CombinatorStats>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LambdaToSkiResponse {
+    pub source_id: SourceID,
+    pub kiselyov: Option<CompiledSkiVariant>,
+    pub naive: Option<CompiledSkiVariant>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]

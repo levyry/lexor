@@ -4,7 +4,11 @@ Crate for converting between different representations of SKI and Lambda terms.
 
 #![allow(clippy::missing_errors_doc)]
 
-use lexor_core::{combinator::Combinator, de_bruijn::DeBruijn, lambda::Lambda};
+use lexor_core::{
+    combinator::{Combinator, CombinatorStats},
+    de_bruijn::DeBruijn,
+    lambda::Lambda,
+};
 use lexor_parser::{ParsingError, parse_lambda, parse_ski};
 use thiserror::Error;
 
@@ -31,17 +35,26 @@ pub enum LambdaToSkiAlgorithm {
     Naive,
 }
 
-pub fn convert_ski_to_lambda(input: &str) -> Result<String, String> {
-    let ast = parse_ski(input).map_err(|err| format!("Syntax error: {err}"))?;
+pub fn convert_ski_to_lambda_with_stats(
+    input: &str,
+) -> Result<(String, CombinatorStats), ConversionError> {
+    let ast = parse_ski(input)?;
+    let stats = ast.stats();
 
     let raw_lambda: Lambda = ast.into();
 
     // For prettier names (each variable gets its own name) we convert to
     // DeBruijn and back to regular lambdas.
     let db: DeBruijn = raw_lambda.into();
-    let clean_lambda: Lambda = db.try_into()?;
+    let clean_lambda: Lambda = db.try_into().map_err(ConversionError::Naming)?;
 
-    Ok(clean_lambda.to_string())
+    Ok((clean_lambda.to_string(), stats))
+}
+
+pub fn convert_ski_to_lambda(input: &str) -> Result<String, String> {
+    convert_ski_to_lambda_with_stats(input)
+        .map(|(lambda, _)| lambda)
+        .map_err(|err| err.to_string())
 }
 
 pub fn compile_lambda_to_ski(

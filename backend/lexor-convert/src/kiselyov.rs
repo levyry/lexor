@@ -1,286 +1,171 @@
-/*!
-This module implements the time-linear and space-linear bracket abstraction
-algorithm found by Oleg Kiselyov.
-
-TODO: Finish docs, add example
-*/
-
-#![allow(clippy::eq_op)]
-#![allow(unused)]
-
 use lexor_core::{combinator::Combinator, de_bruijn::DeBruijn};
-use std::{
-    cmp::Ordering,
-    fmt::{self},
-    ops::BitAnd,
-    sync::LazyLock,
-};
 
-#[must_use]
-/// Kiselyov conversion. TODO: finish
-pub fn kiselyov(deb: &DeBruijn, mode: &BulkResolver) -> (usize, Combinator) {
-    let (n, bulk) = convert(deb);
+use crate::ConversionError;
 
-    let result = if *mode == BulkResolver::Linear {
-        lin_bulk(&bulk)
-    } else {
-        log_bulk(&bulk)
-    };
-
-    (n, result)
-}
-
-/// The kinds of Bulk combinator resolvers available.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BulkResolver {
-    /// Linear resolver
-    Linear,
-    /// Logarithmic resolver
-    Logarithmic,
+enum Term {
+    Closed(Combinator),
+    Var,
+    Need(Box<Self>),
+    Weak(Box<Self>),
 }
 
-/// Internal combinator representation that supports bulk combinators
-#[derive(Debug, Clone)]
-pub enum BulkCom {
-    /// S
-    S,
-    /// I
-    I,
-    /// C
-    C,
-    /// K
-    K,
-    /// B
-    B,
-    /// S bulk
-    Sn(usize),
-    /// B bulk
-    Bn(usize),
-    /// C bulk
-    Cn(usize),
-    /// Application
-    App(Box<Self>, Box<Self>),
-}
-
-// Application operator for ease of describing complex terms
-impl BitAnd for BulkCom {
-    type Output = Self;
-
-    fn bitand(self, rhs: Self) -> Self::Output {
-        Self::App(Box::new(self), Box::new(rhs))
+pub fn compile(deb: &DeBruijn) -> Result<Combinator, ConversionError> {
+    match eval(deb)? {
+        Term::Closed(comb) => Ok(comb),
+        Term::Var | Term::Need(_) | Term::Weak(_) => Err(ConversionError::OpenTerm),
     }
 }
 
-impl fmt::Display for BulkCom {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::S => write!(f, "S"),
-            Self::I => write!(f, "I"),
-            Self::C => write!(f, "C"),
-            Self::K => write!(f, "K"),
-            Self::B => write!(f, "B"),
-            Self::App(lhs, rhs) if let Self::App(_, _) = **rhs => write!(f, "{lhs}({rhs})"),
-            Self::App(lhs, rhs) => write!(f, "{lhs}{rhs}"),
-            Self::Sn(n) => write!(f, "S_{n}"),
-            Self::Bn(n) => write!(f, "B_{n}"),
-            Self::Cn(n) => write!(f, "C_{n}"),
-        }
-    }
-}
-
-pub fn convert(deb: &DeBruijn) -> (usize, BulkCom) {
+fn eval(deb: &DeBruijn) -> Result<Term, ConversionError> {
     match deb {
-        DeBruijn::BVar(0) => (1, BulkCom::I),
-        DeBruijn::BVar(n) => {
-            let mut inner_acc = BulkCom::I;
-
-            let n1 = n.saturating_add(1);
-
-            for i in 1..n1 {
-                inner_acc = apply((0, BulkCom::K), (i, inner_acc));
+        DeBruijn::BVar(idx) => {
+            let mut term = Term::Var;
+            for _ in 0..*idx {
+                term = Term::Weak(Box::new(term));
             }
-
-            (n1, inner_acc)
+            Ok(term)
         }
-        DeBruijn::App(lhs, rhs) => {
-            let (a, lhs_body) = convert(lhs);
-            let (b, rhs_body) = convert(rhs);
-            (usize::max(a, b), apply((a, lhs_body), (b, rhs_body)))
-        }
-        DeBruijn::Abs(body) => {
-            let (n, inner) = convert(body);
-            if n == 0 {
-                (0, BulkCom::K & inner)
-            } else {
-                (n.saturating_sub(1), inner)
-            }
-        }
-        DeBruijn::FVar(_) => todo!("What to do with free variables?"),
-        DeBruijn::Primitive(_) => todo!("What to do with primitives?"),
+        DeBruijn::FVar(name) => Err(ConversionError::FreeVariable(name.clone())),
+        DeBruijn::Primitive(lit) => Ok(Term::Closed(Combinator::Primitive(*lit))),
+        DeBruijn::Abs(body) => Ok(lam(eval(body)?)),
+        DeBruijn::App(lhs, rhs) => Ok(app(eval(lhs)?, eval(rhs)?)),
     }
 }
 
-fn apply((lhs_num, lhs_body): (usize, BulkCom), (rhs_num, rhs_body): (usize, BulkCom)) -> BulkCom {
-    match (lhs_num, rhs_num) {
-        (0, 0) => lhs_body & rhs_body,
-        (0, n) => BulkCom::Bn(n) & lhs_body & rhs_body,
-        (n, 0) => BulkCom::Cn(n) & lhs_body & rhs_body,
-        (n, m) => {
-            let diff = n.abs_diff(m);
-
-            let lhs_part = match n.cmp(&m) {
-                Ordering::Equal => BulkCom::Sn(n) & lhs_body,
-                Ordering::Less => BulkCom::Bn(diff) & (BulkCom::Sn(n) & lhs_body),
-                Ordering::Greater => {
-                    BulkCom::Cn(diff) & (BulkCom::Bn(diff) & BulkCom::Sn(m) & lhs_body)
-                }
-            };
-
-            lhs_part & rhs_body
-        }
+fn lam(body: Term) -> Term {
+    match body {
+        Term::Var => Term::Closed(Combinator::I),
+        Term::Closed(d) => Term::Closed(Combinator::K & d),
+        Term::Need(e) => *e,
+        Term::Weak(e) => app(Term::Closed(Combinator::K), *e),
     }
 }
 
-#[must_use]
-pub fn lin_bulk(bulk: &BulkCom) -> Combinator {
-    let mut result: Combinator;
-
-    match *bulk {
-        BulkCom::Bn(n) => {
-            result = Combinator::B;
-            for _ in 1..n {
-                result = (Combinator::B & Combinator::B) & result;
-            }
+#[expect(
+    clippy::eq_op,
+    reason = "BitAnd (&) denotes combinator application, so C & C constructs the term CC"
+)]
+// Based on https://okmij.org/ftp/tagless-final/skconv.ml
+fn app(lhs: Term, rhs: Term) -> Term {
+    match (lhs, rhs) {
+        (Term::Weak(e1), Term::Weak(e2)) => Term::Weak(Box::new(app(*e1, *e2))),
+        (Term::Weak(e), cl @ Term::Closed(_)) => Term::Weak(Box::new(app(*e, cl))),
+        (cl @ Term::Closed(_), Term::Weak(e)) => Term::Weak(Box::new(app(cl, *e))),
+        (Term::Weak(e), Term::Var) => Term::Need(e),
+        (Term::Var, Term::Weak(e)) => Term::Need(Box::new(app(
+            Term::Closed(Combinator::C & Combinator::I),
+            *e,
+        ))),
+        (Term::Weak(e1), Term::Need(e2)) => {
+            Term::Need(Box::new(app(app(Term::Closed(Combinator::B), *e1), *e2)))
         }
-        BulkCom::Cn(n) => {
-            result = Combinator::C;
-            for _ in 1..n {
-                result = (Combinator::B & (Combinator::B & Combinator::C) & Combinator::B) & result;
-            }
+        (Term::Need(e1), Term::Weak(e2)) => {
+            Term::Need(Box::new(app(app(Term::Closed(Combinator::C), *e1), *e2)))
         }
-        BulkCom::Sn(n) => {
-            result = Combinator::S;
-            for _ in 1..n {
-                result = (Combinator::B & (Combinator::B & Combinator::S) & Combinator::B) & result;
-            }
+        (Term::Need(e1), Term::Need(e2)) => {
+            Term::Need(Box::new(app(app(Term::Closed(Combinator::S), *e1), *e2)))
         }
-        BulkCom::App(ref lhs, ref rhs) => result = lin_bulk(lhs) & lin_bulk(rhs),
-        BulkCom::S => result = Combinator::S,
-        BulkCom::I => result = Combinator::I,
-        BulkCom::C => result = Combinator::C,
-        BulkCom::K => result = Combinator::K,
-        BulkCom::B => result = Combinator::B,
+        (Term::Need(e), Term::Var) => Term::Need(Box::new(app(
+            app(Term::Closed(Combinator::S), *e),
+            Term::Closed(Combinator::I),
+        ))),
+        (Term::Var, Term::Need(e)) => Term::Need(Box::new(app(
+            Term::Closed(Combinator::S & Combinator::I),
+            *e,
+        ))),
+        (Term::Closed(d), Term::Need(e)) => {
+            Term::Need(Box::new(app(Term::Closed(Combinator::B & d), *e)))
+        }
+        (Term::Closed(d), Term::Var) => Term::Need(Box::new(Term::Closed(d))),
+        (Term::Var, Term::Closed(d)) => {
+            Term::Need(Box::new(Term::Closed(Combinator::C & Combinator::I & d)))
+        }
+        (Term::Var, Term::Var) => Term::Need(Box::new(Term::Closed(
+            Combinator::S & Combinator::I & Combinator::I,
+        ))),
+        (Term::Need(e), Term::Closed(d)) => Term::Need(Box::new(app(
+            Term::Closed(Combinator::C & Combinator::C & d),
+            *e,
+        ))),
+        (Term::Closed(d1), Term::Closed(d2)) => Term::Closed(d1 & d2),
     }
-
-    result
-}
-
-pub fn log_bulk(bulk: &BulkCom) -> Combinator {
-    match *bulk {
-        BulkCom::Bn(n) => go(n, Combinator::K & Combinator::I) & Combinator::B & Combinator::I,
-        BulkCom::Cn(n) => {
-            go(
-                n,
-                Combinator::K & (Combinator::C & Combinator::I & Combinator::I),
-            ) & (Combinator::B & (Combinator::B & Combinator::C) & Combinator::B)
-                & Combinator::I
-        }
-        BulkCom::Sn(n) => {
-            go(
-                n,
-                Combinator::K & (Combinator::C & Combinator::I & Combinator::I),
-            ) & (Combinator::B & (Combinator::B & Combinator::S) & Combinator::B)
-                & Combinator::I
-        }
-        BulkCom::App(ref lhs, ref rhs) => log_bulk(lhs) & log_bulk(rhs),
-        BulkCom::S => Combinator::S,
-        BulkCom::I => Combinator::I,
-        BulkCom::C => Combinator::C,
-        BulkCom::K => Combinator::K,
-        BulkCom::B => Combinator::B,
-    }
-}
-
-static B0: LazyLock<Combinator> = LazyLock::new(|| {
-    Combinator::C & Combinator::B & (Combinator::S & Combinator::B & Combinator::I)
-});
-
-static B1: LazyLock<Combinator> = LazyLock::new(|| {
-    Combinator::C
-        & (Combinator::B
-            & Combinator::S
-            & (Combinator::B
-                & (Combinator::B & Combinator::B)
-                & (Combinator::C
-                    & Combinator::B
-                    & (Combinator::S & Combinator::B & Combinator::I))))
-        & Combinator::B
-});
-
-fn go(n: usize, base: Combinator) -> Combinator {
-    let num_bits = if n == 0 {
-        0
-    } else {
-        (usize::BITS.saturating_sub(n.leading_zeros()))
-    };
-
-    (0..num_bits)
-        .map(|i| {
-            if (n >> i) & 1 == 1 {
-                B1.clone()
-            } else {
-                B0.clone()
-            }
-        })
-        .rfold(base, |acc, elem| elem & acc)
 }
 
 #[cfg(test)]
-mod test {
-    use super::*;
+mod tests {
+    #![expect(clippy::unwrap_used)]
+
+    use lexor_parser::parse_ski;
+    use lexor_reducer::SkiReductionStrat;
+
+    use crate::{ConversionError, convert_lambda_to_ski_kiselyov, convert_ski_to_lambda};
 
     #[test]
-    fn playground() {
-        println!("{}", log_bulk(&BulkCom::Sn(50)));
+    fn paper_table_1_examples() {
+        assert_eq!(convert_lambda_to_ski_kiselyov(r"\x.x").unwrap(), "I");
+        assert_eq!(convert_lambda_to_ski_kiselyov(r"\x.\y.y").unwrap(), "KI");
+        assert_eq!(convert_lambda_to_ski_kiselyov(r"\x.\y.x").unwrap(), "K");
+        assert_eq!(convert_lambda_to_ski_kiselyov(r"\x.\y.x y").unwrap(), "I");
+        assert_eq!(convert_lambda_to_ski_kiselyov(r"\x.\y.y x").unwrap(), "CI");
+        assert_eq!(
+            convert_lambda_to_ski_kiselyov(r"\x.\y.\z.z x").unwrap(),
+            "BK(CI)"
+        );
+        assert_eq!(
+            convert_lambda_to_ski_kiselyov(r"\x.\y.\z.(\w.w) x").unwrap(),
+            "BK(BKI)"
+        );
+        assert_eq!(
+            convert_lambda_to_ski_kiselyov(r"\x.\y.\z.x z (y z)").unwrap(),
+            "S"
+        );
+
+        assert_eq!(
+            convert_lambda_to_ski_kiselyov(r"\a.\b.\c.c b a").unwrap(),
+            "C(BC(CI))"
+        );
+        assert_eq!(
+            convert_lambda_to_ski_kiselyov(r"\a.\b.\c.\d.d c b a").unwrap(),
+            "C(BC(B(BC)(C(BC(CI)))))"
+        );
     }
 
     #[test]
-    fn log_bulk_test() {
-        let x = log_bulk(&BulkCom::Sn(1234));
-        let y = log_bulk(&BulkCom::Bn(1234));
+    fn combinator_basis_fixed_points() {
+        for comb in ["S", "K", "I", "B", "C", "SKK", "S(KS)K"] {
+            let as_lambda = convert_ski_to_lambda(comb).unwrap();
+            let back_to_ski = convert_lambda_to_ski_kiselyov(&as_lambda).unwrap();
+            assert_eq!(back_to_ski, comb);
+        }
+    }
 
+    #[test]
+    fn untyped_self_application() {
+        assert_eq!(convert_lambda_to_ski_kiselyov(r"\x.x x").unwrap(), "SII");
         assert_eq!(
-            format!("{x}"),
-            "CB(SBI)(C(BS(B(BB)(CB(SBI))))B(CB(SBI)(CB(SBI)(C(BS(B(BB)(CB(SBI))))B(CB(SBI)(C(BS(B(BB)(CB(SBI))))B(C(BS(B(BB)(CB(SBI))))B(CB(SBI)(CB(SBI)(C(BS(B(BB)(CB(SBI))))B(K(CII))))))))))))(B(BS)B)I",
-            "Sn log_bulk failed"
-        );
-        assert_eq!(
-            format!("{y}"),
-            "CB(SBI)(C(BS(B(BB)(CB(SBI))))B(CB(SBI)(CB(SBI)(C(BS(B(BB)(CB(SBI))))B(CB(SBI)(C(BS(B(BB)(CB(SBI))))B(C(BS(B(BB)(CB(SBI))))B(CB(SBI)(CB(SBI)(C(BS(B(BB)(CB(SBI))))B(KI)))))))))))BI",
-            "Bn log_bulk failed"
+            convert_lambda_to_ski_kiselyov(r"\y.(\x.x x) (\x.x x)").unwrap(),
+            "K(SII(SII))"
         );
     }
 
     #[test]
-    fn lin_bulk_test() {
-        let x = lin_bulk(&BulkCom::Sn(12));
-        let y = lin_bulk(&BulkCom::Bn(11));
-        let z = lin_bulk(&BulkCom::Cn(13));
+    fn arithmetic_and_primitives_reduce_correctly() {
+        let double_five = convert_lambda_to_ski_kiselyov(r"(\x. x + x) 5").unwrap();
+        assert_eq!(double_five, "S(+)I5");
+        assert!(parse_ski(&double_five).is_ok());
+        assert_eq!(
+            SkiReductionStrat::NormalForm.reduce(&double_five).unwrap(),
+            "10"
+        );
 
-        assert_eq!(
-            format!("{x}"),
-            "B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)B(B(BS)BS))))))))))",
-            "Sn lin_bulk failed"
-        );
-        assert_eq!(
-            format!("{y}"),
-            "BB(BB(BB(BB(BB(BB(BB(BB(BB(BBB)))))))))",
-            "Bn lin_bulk failed"
-        );
-        assert_eq!(
-            format!("{z}"),
-            "B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)B(B(BC)BC)))))))))))",
-            "Cn lin_bulk failed"
-        );
+        let sum_sq = convert_lambda_to_ski_kiselyov(r"(\x.\y. x * x + y * y) 3 4").unwrap();
+        assert_eq!(SkiReductionStrat::NormalForm.reduce(&sum_sq).unwrap(), "25");
+    }
+
+    #[test]
+    fn rejects_open_terms() {
+        let err = convert_lambda_to_ski_kiselyov(r"\x. x y").unwrap_err();
+        assert_eq!(err, ConversionError::FreeVariable(String::from("y")));
     }
 }

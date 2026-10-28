@@ -24,19 +24,44 @@ pub mod lambda {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 Self::Var(name) => write!(f, "{name}"),
-                Self::Abs(name, lambda_expr) => write!(f, " \\{name}.{lambda_expr}"),
+                Self::Abs(name, lambda_expr) => write!(f, "\\{name}.{lambda_expr}"),
                 Self::App(lhs, rhs) => {
                     if let Self::App(op_box, left) = &**lhs
                         && let Self::Primitive(Literal::Op(op)) = &**op_box
                     {
-                        write!(f, "({left} {op} {rhs})")
-                    } else if matches!(**rhs, Self::App(_, _)) {
-                        write!(f, "({lhs})({rhs})")
+                        write!(f, "(")?;
+                        if matches!(**left, Self::Abs(_, _)) {
+                            write!(f, "({left})")?;
+                        } else {
+                            write!(f, "{left}")?;
+                        }
+                        write!(f, " {op} ")?;
+                        if matches!(**rhs, Self::Abs(_, _)) {
+                            write!(f, "({rhs})")?;
+                        } else {
+                            write!(f, "{rhs}")?;
+                        }
+                        write!(f, ")")
                     } else {
-                        write!(f, "({lhs}){rhs}")
+                        if matches!(**lhs, Self::Abs(_, _)) {
+                            write!(f, "({lhs})")?;
+                        } else {
+                            write!(f, "{lhs}")?;
+                        }
+                        write!(f, " ")?;
+                        let rhs_is_infix = matches!(
+                            &**rhs,
+                            Self::App(op_box, _) if matches!(**op_box, Self::Primitive(Literal::Op(_)))
+                        );
+                        if matches!(**rhs, Self::Abs(_, _) | Self::App(_, _)) && !rhs_is_infix {
+                            write!(f, "({rhs})")
+                        } else {
+                            write!(f, "{rhs}")
+                        }
                     }
                 }
-                Self::Primitive(p) => write!(f, "{p}"),
+                Self::Primitive(Literal::Num(n)) => write!(f, "{n}"),
+                Self::Primitive(Literal::Op(op)) => write!(f, "({op})"),
             }
         }
     }
@@ -80,14 +105,14 @@ pub mod lambda {
 
     impl From<Combinator> for Lambda {
         fn from(value: Combinator) -> Self {
-            macro_rules! var {
+                    macro_rules! var {
                 ($name:ident) => {
-                    Lambda::Var(stringify!($name).to_string())
+                    Lambda::Var(String::from(stringify!($name)))
                 };
             }
             macro_rules! abs {
                 ($arg:ident, $body:expr) => {
-                    Lambda::Abs(stringify!($arg).to_string(), Box::new($body))
+                    Lambda::Abs(String::from(stringify!($arg)), Box::new($body))
                 };
             }
             macro_rules! app {
@@ -141,6 +166,42 @@ pub mod combinator {
         }
     }
 
+    #[derive(
+        Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    )]
+    pub struct CombinatorStats {
+        pub node_count: usize,
+        pub leaf_count: usize,
+        pub tree_depth: usize,
+        pub s_count: usize,
+        pub k_count: usize,
+        pub i_count: usize,
+        pub b_count: usize,
+        pub c_count: usize,
+        pub prim_count: usize,
+    }
+
+    const fn ends_with_num(comb: &Combinator) -> bool {
+        match comb {
+            Combinator::Primitive(Literal::Num(_)) => true,
+            Combinator::App(lhs, rhs) => {
+                if let Combinator::App(op_box, _) = &**lhs
+                    && matches!(**op_box, Combinator::Primitive(Literal::Op(_)))
+                {
+                    false
+                } else {
+                    matches!(**rhs, Combinator::Primitive(Literal::Num(_)))
+                }
+            }
+            Combinator::S
+            | Combinator::K
+            | Combinator::I
+            | Combinator::B
+            | Combinator::C
+            | Combinator::Primitive(Literal::Op(_)) => false,
+        }
+    }
+
     impl fmt::Display for Combinator {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
@@ -154,18 +215,74 @@ pub mod combinator {
                         && let Self::Primitive(Literal::Op(op)) = &**op_box
                     {
                         write!(f, "({left} {op} {rhs})")
-                    } else if matches!(**rhs, Self::App(_, _)) {
-                        write!(f, "{lhs}({rhs})")
                     } else {
-                        write!(f, "{lhs}{rhs}")
+                        let rhs_is_infix = matches!(
+                            &**rhs,
+                            Self::App(op_box, _) if matches!(**op_box, Self::Primitive(Literal::Op(_)))
+                        );
+                        if matches!(**rhs, Self::App(_, _)) && !rhs_is_infix {
+                            write!(f, "{lhs}({rhs})")
+                        } else if ends_with_num(lhs)
+                            && matches!(**rhs, Self::Primitive(Literal::Num(_)))
+                        {
+                            write!(f, "{lhs} {rhs}")
+                        } else {
+                            write!(f, "{lhs}{rhs}")
+                        }
                     }
                 }
-                Self::Primitive(p) => write!(f, "{p}"),
+                Self::Primitive(Literal::Num(n)) => write!(f, "{n}"),
+                Self::Primitive(Literal::Op(op)) => write!(f, "({op})"),
             }
         }
     }
 
     impl Combinator {
+        #[must_use]
+        pub fn stats(&self) -> CombinatorStats {
+            let mut stats = CombinatorStats::default();
+            let mut stack = vec![(self, 1_usize)];
+
+            while let Some((node, depth)) = stack.pop() {
+                stats.node_count = stats.node_count.saturating_add(1);
+                stats.tree_depth = stats.tree_depth.max(depth);
+
+                match node {
+                    Self::S => {
+                        stats.leaf_count = stats.leaf_count.saturating_add(1);
+                        stats.s_count = stats.s_count.saturating_add(1);
+                    }
+                    Self::K => {
+                        stats.leaf_count = stats.leaf_count.saturating_add(1);
+                        stats.k_count = stats.k_count.saturating_add(1);
+                    }
+                    Self::I => {
+                        stats.leaf_count = stats.leaf_count.saturating_add(1);
+                        stats.i_count = stats.i_count.saturating_add(1);
+                    }
+                    Self::B => {
+                        stats.leaf_count = stats.leaf_count.saturating_add(1);
+                        stats.b_count = stats.b_count.saturating_add(1);
+                    }
+                    Self::C => {
+                        stats.leaf_count = stats.leaf_count.saturating_add(1);
+                        stats.c_count = stats.c_count.saturating_add(1);
+                    }
+                    Self::Primitive(_) => {
+                        stats.leaf_count = stats.leaf_count.saturating_add(1);
+                        stats.prim_count = stats.prim_count.saturating_add(1);
+                    }
+                    Self::App(lhs, rhs) => {
+                        let next_depth = depth.saturating_add(1);
+                        stack.push((rhs, next_depth));
+                        stack.push((lhs, next_depth));
+                    }
+                }
+            }
+
+            stats
+        }
+
         #[must_use]
         pub fn church(n: u64) -> Self {
             match n {
@@ -196,5 +313,46 @@ pub mod combinator {
                 other => other,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        ArithOp, Literal,
+        combinator::{Combinator, CombinatorStats},
+    };
+
+    #[test]
+    fn combinator_stats_counts_nodes_and_depth() {
+        // S (K S) (I 5)
+        let term = (Combinator::S & (Combinator::K & Combinator::S))
+            & (Combinator::I & Combinator::Primitive(Literal::Num(5)));
+
+        assert_eq!(
+            term.stats(),
+            CombinatorStats {
+                node_count: 9,
+                leaf_count: 5,
+                tree_depth: 4,
+                s_count: 2,
+                k_count: 1,
+                i_count: 1,
+                b_count: 0,
+                c_count: 0,
+                prim_count: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn combinator_display_disambiguates_ops_and_adjacent_nums() {
+        let partial_op = (Combinator::S & Combinator::Primitive(Literal::Op(ArithOp::Add)))
+            & Combinator::I;
+        assert_eq!(partial_op.to_string(), "S(+)I");
+
+        let two_nums = (Combinator::K & Combinator::Primitive(Literal::Num(1)))
+            & Combinator::Primitive(Literal::Num(2));
+        assert_eq!(two_nums.to_string(), "K1 2");
     }
 }

@@ -50,15 +50,14 @@ export const IntroModal = ({ isOpen, onClose, layoutRef }: IntroModalProps) => {
         const layout = layoutRef.current;
         if (!layout) return;
 
-        const newSourceId = useStore.getState().addSource('Ski');
+        const newSourceId = useStore.getState().addSource();
 
         useStore.getState().updateSource(newSourceId, {
-            kind: 'Ski',
             skiInput: example.expr,
         });
         await useStore.getState().evaluate(newSourceId);
 
-        let needsPathGraph = 'generateStateSpace' in example && example.generateStateSpace;
+        const needsPathGraph = Boolean('generateStateSpace' in example && example.generateStateSpace);
         if (needsPathGraph) {
             await useStore.getState().generateStateSpace(newSourceId);
         }
@@ -115,6 +114,11 @@ export const IntroModal = ({ isOpen, onClose, layoutRef }: IntroModalProps) => {
                         Church numerals and operators:
                         <div>* Numbers can be written as regular integers (0, 1, 2, ...) and reduced with operators (+, -, *, /, ^, =, &lt;, &gt;).</div>
                         <div>* Alternatively, use "Desugar to SKI" to expand numbers into Church numeral combinators (0 -&gt; K I, 1 -&gt; I, 2 -&gt; S(S(KS)K)I).</div>
+                    </div>
+
+                    <div>
+                        Lambda ⇄ SKI conversion:
+                        <div>* Open the Conversion panel (λ ⇄ SKI) to compile closed λ-expressions into combinators using Kiselyov's §4.1 semantic algorithm vs. naive 3-rule bracket abstraction, or decompile SKI back into λ-calculus.</div>
                     </div>
 
                     <div className="space-y-2 pt-2 border-t border-[#333]">

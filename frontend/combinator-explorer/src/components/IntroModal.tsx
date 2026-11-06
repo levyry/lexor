@@ -118,7 +118,7 @@ export const IntroModal = ({ isOpen, onClose, layoutRef }: IntroModalProps) => {
 
                     <div>
                         Lambda ⇄ SKI conversion:
-                        <div>* Open the Conversion panel (λ ⇄ SKI) to compile closed λ-expressions into combinators using Kiselyov's §4.1 semantic algorithm vs. naive 3-rule bracket abstraction, or decompile SKI back into λ-calculus.</div>
+                        <div>* Open the Conversion panel from "Add new..." to compile closed λ-expressions into combinators using Kiselyov's §4.1 semantic algorithm or naive bracket abstraction, or decompile SKI back into λ-calculus.</div>
                     </div>
 
                     <div className="space-y-2 pt-2 border-t border-[#333]">

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ComponentContainer, GoldenLayout } from 'golden-layout';
 import { useStore } from '../store';
 import { getRedexColors, groupStepTokens } from '../graphUtils';
-import { focusOrOpenPanelRight, openPanelRight } from '../utils/layoutUtils';
+import { openPanelRight } from '../utils/layoutUtils';
 import { Codicon } from '../components/Codicon';
 
 export const RenderStepTokens = ({ stepTokens, onTokenHover, onTokenClick, isHoverable, activeTargetId, headRef }: { stepTokens: any[], onTokenHover?: (edgeId: number | null) => void, onTokenClick?: (edgeId: number | null) => void, isHoverable?: boolean, activeTargetId?: number | null, headRef?: any }) => {
@@ -102,17 +102,6 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
         setIsAddMenuOpen(false);
     };
 
-    const handleOpenConversion = () => {
-        focusOrOpenPanelRight(
-            layout,
-            'Converter',
-            sourceId,
-            { sourceId, panelId: Math.random().toString(36).slice(2) },
-            `Conversion (Worksheet #${sourceId})`,
-            container
-        );
-    };
-
     const renderStepTokens = (stepTokens: any[]) => <RenderStepTokens stepTokens={stepTokens} />;
 
     const fontMenuRef = useRef<HTMLDivElement>(null);
@@ -200,16 +189,6 @@ export const WorksheetPanel = ({ sourceId, layout, container }: { sourceId: numb
                     </div>
 
                     <div className="flex-1" />
-
-                    {/* Quick Conversion Bridge trigger */}
-                    <button
-                        onClick={handleOpenConversion}
-                        className={`${btnBase} px-3 flex items-center gap-1.5 font-mono text-sm`}
-                        title="Open λ ⇄ SKI Conversion Panel"
-                    >
-                        <Codicon name="arrow-swap" className="text-gray-400 shrink-0" />
-                        <span className="whitespace-nowrap">λ ⇄ SKI</span>
-                    </button>
 
                     {/* Settings dropdown */}
                     <div className="relative" ref={settingsMenuRef} onBlur={e => handleMenuBlur(e, () => setIsSettingsOpen(false))}>

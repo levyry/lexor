@@ -66,7 +66,6 @@ interface AppState {
     evaluate: (id: number) => Promise<void> | void;
     convertSkiToLambda: (id: number, overrideInput?: string) => Promise<void> | void;
     convertLambdaToSki: (id: number) => Promise<void> | void;
-    loadSkiIntoWorksheet: (id: number, ski: string) => Promise<void> | void;
     loadLambdaFromSki: (id: number, lambda: string) => Promise<void> | void;
     desugarSkiInput: (id: number) => void;
     generateStateSpace: (id: number) => Promise<void> | void;
@@ -196,10 +195,6 @@ export const useStore = create<AppState>()(persist((set, get) => ({
                 }
             });
         }
-    },
-    loadSkiIntoWorksheet: async (id, ski) => {
-        get().updateSource(id, { skiInput: ski, selectedChainStep: 0 });
-        await get().evaluate(id);
     },
     loadLambdaFromSki: async (id, lambda) => {
         get().updateSource(id, { lambdaInput: lambda });

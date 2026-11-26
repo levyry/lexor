@@ -137,6 +137,18 @@ impl<'a> Visitor<'a> for TokenizeVisitor<'a> {
 
     fn visit_prim(&mut self, key: NodeKey, prim: &'a Literal) {
         let role = self.state.current_role;
-        self.push(prim.to_string().as_str(), role, Some(key));
+        if matches!(prim, Literal::Num(_))
+            && self
+                .tokens
+                .last()
+                .is_some_and(|t| t.text.ends_with(|c: char| c.is_ascii_digit()))
+        {
+            self.push(" ", NodeRole::Normal, None);
+        }
+        if matches!(prim, Literal::Op(_)) {
+            self.push(&format!("({prim})"), role, Some(key));
+        } else {
+            self.push(prim.to_string().as_str(), role, Some(key));
+        }
     }
 }

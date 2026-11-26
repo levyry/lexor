@@ -9,6 +9,7 @@ pub type GraphStep = Vec<NodeData>;
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ReductionResponse {
     pub source_id: SourceID,
+    pub result: Option<String>,
     pub steps: Option<Vec<ReductionStep>>,
     pub graph_nodes: Option<Vec<GraphStep>>,
     pub error: Option<String>,

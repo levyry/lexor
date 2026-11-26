@@ -71,4 +71,17 @@ impl Arena {
     pub(crate) fn insert(&mut self, value: Node) -> NodeKey {
         self.0.insert(value)
     }
+
+    pub(crate) fn deep_clone(&mut self, key: NodeKey) -> Result<NodeKey> {
+        match *self.get(key)? {
+            Node::Comb(c) => Ok(self.insert(Node::Comb(c))),
+            Node::Prim(p) => Ok(self.insert(Node::Prim(p))),
+            Node::App(lhs, rhs) => {
+                let l = self.deep_clone(lhs)?;
+                let r = self.deep_clone(rhs)?;
+                Ok(self.insert(Node::App(l, r)))
+            }
+            Node::Indirection(target) => self.deep_clone(target),
+        }
+    }
 }

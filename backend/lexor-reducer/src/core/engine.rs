@@ -37,6 +37,7 @@ pub struct Engine {
     pub spine: Vec<NodeKey>,
     pub dump: Vec<(Vec<NodeKey>, NodeKey)>,
     pub arena: Arena,
+    pub share_subtrees: bool,
 }
 
 impl Engine {
@@ -52,6 +53,7 @@ impl Engine {
             subtree_root: root,
             spine: vec![],
             dump: vec![],
+            share_subtrees: true,
         }
     }
 
@@ -62,16 +64,17 @@ impl Engine {
         // TODO: Rewrite this using a while loop so the control flow
         //       is less obfuscated.
         loop {
-            match self.arena.get(current) {
+            let resolved = self.arena.resolve(current);
+            match self.arena.get_raw(resolved) {
                 Ok(Node::App(lhs, _)) => {
-                    self.spine.push(current);
+                    self.spine.push(resolved);
                     current = *lhs;
                 }
                 Ok(Node::Comb(_) | Node::Prim(_)) => {
-                    self.spine.push(current);
+                    self.spine.push(resolved);
                     break;
                 }
-                Ok(Node::Indirection(_)) => unreachable!("arena.get() hides indirections"),
+                Ok(Node::Indirection(_)) => unreachable!("arena.resolve() hides indirections"),
                 Err(err) => {
                     return Err(EngineError::MissingKey(err));
                 }
@@ -129,8 +132,13 @@ impl Engine {
                 let result = match redex {
                     NodeComb::I | NodeComb::K => Node::Indirection(args[0]),
                     NodeComb::S => {
+                        let z_rhs = if self.share_subtrees {
+                            args[2]
+                        } else {
+                            self.arena.deep_clone(args[2])?
+                        };
                         let xz = self.arena.insert(Node::App(args[0], args[2]));
-                        let yz = self.arena.insert(Node::App(args[1], args[2]));
+                        let yz = self.arena.insert(Node::App(args[1], z_rhs));
                         Node::App(xz, yz)
                     }
                     NodeComb::B => {

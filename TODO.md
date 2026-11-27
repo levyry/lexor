@@ -5,7 +5,7 @@
 - write a pretty readme for main project
 - try out and benchmark cranelift backend
 - search whole project for "TODO" strings and clean them up
-- edu module: problems from smullyan book, around 20-30 and a few numeral ones
+- impl részfamegosztás kikapcsolása
 
 ## Resources
 

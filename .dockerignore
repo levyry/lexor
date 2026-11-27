@@ -1,7 +1,9 @@
 target
-node_modules
-dist
+**/node_modules
+**/dist
+frontend/combinator-explorer/src/wasm
 .git
 .jj
 *.log
-university
+*.code-workspace
+uni

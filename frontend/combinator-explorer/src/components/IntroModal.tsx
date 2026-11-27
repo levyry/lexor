@@ -6,6 +6,7 @@ interface IntroModalProps {
     isOpen: boolean;
     onClose: () => void;
     layoutRef: any;
+    onAfterLoadExample?: () => void;
 }
 
 const EXAMPLES = [
@@ -33,7 +34,7 @@ const EXAMPLES = [
     },
 ];
 
-export const IntroModal = ({ isOpen, onClose, layoutRef }: IntroModalProps) => {
+export const IntroModal = ({ isOpen, onClose, layoutRef, onAfterLoadExample }: IntroModalProps) => {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') onClose();
@@ -64,7 +65,11 @@ export const IntroModal = ({ isOpen, onClose, layoutRef }: IntroModalProps) => {
 
         const presetLayout = createPresetLayout(newSourceId, needsPathGraph);
 
-        layout.loadLayout(presetLayout);
+        onAfterLoadExample?.();
+        requestAnimationFrame(() => {
+            layout.updateRootSize();
+            layout.loadLayout(presetLayout);
+        });
 
         onClose();
     };

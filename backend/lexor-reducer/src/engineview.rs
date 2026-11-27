@@ -47,7 +47,7 @@ impl<'a> EngineView<'a> {
         let mut work_stack = vec![self.0.root];
 
         while let Some(current) = work_stack.pop() {
-            let resolved_key = current;
+            let resolved_key = self.0.arena.resolve(current);
 
             if !visited.insert(resolved_key) {
                 continue;
@@ -72,8 +72,10 @@ impl<'a> EngineView<'a> {
                         });
                     }
                     Node::App(lhs, rhs) => {
-                        let id_lhs = lhs.data().as_ffi();
-                        let id_rhs = rhs.data().as_ffi();
+                        let resolved_lhs = self.0.arena.resolve(*lhs);
+                        let resolved_rhs = self.0.arena.resolve(*rhs);
+                        let id_lhs = resolved_lhs.data().as_ffi();
+                        let id_rhs = resolved_rhs.data().as_ffi();
 
                         graph.push(EngineGraphNode {
                             id,
@@ -81,8 +83,8 @@ impl<'a> EngineView<'a> {
                             children: vec![id_lhs, id_rhs],
                         });
 
-                        work_stack.push(*rhs);
-                        work_stack.push(*lhs);
+                        work_stack.push(resolved_rhs);
+                        work_stack.push(resolved_lhs);
                     }
                     Node::Indirection(_) => unreachable!("arena.get() hides indirections"),
                 }

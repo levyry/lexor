@@ -6,8 +6,9 @@ import 'golden-layout/dist/css/themes/goldenlayout-dark-theme.css';
 import init from './wasm/lexor_api.js';
 import { useStore } from './store';
 import { defaultLayoutConfig } from './config/layoutConfig';
-import { TopBar } from './components/TopBar';
+import { TopBar, AppViewMode } from './components/TopBar';
 import { IntroModal } from './components/IntroModal';
+import { EduView } from './edu/EduView';
 import { WorksheetPanel } from './panels/WorksheetPanel';
 import { AstGraphPanel } from './panels/AstGraphPanel';
 import { PathsGraphPanel } from './panels/PathsGraphPanel';
@@ -20,6 +21,7 @@ export function App() {
     const containerRef = useRef<HTMLDivElement>(null);
     const layoutRef = useRef<GoldenLayout | null>(null);
     const [isGuideOpen, setIsGuideOpen] = useState(false);
+    const [activeView, setActiveView] = useState<AppViewMode>('explorer');
 
     useEffect(() => { init(); }, []);
 
@@ -86,9 +88,32 @@ export function App() {
         };
     }, []);
 
+    useEffect(() => {
+        if (activeView === 'explorer') {
+            requestAnimationFrame(() => {
+                layoutRef.current?.updateRootSize();
+            });
+        }
+    }, [activeView]);
+
+    const handleOpenInExplorer = (skiExpression: string, label: string) => {
+        setActiveView('explorer');
+        const id = useStore.getState().addSource();
+        useStore.getState().updateSource(id, { skiInput: skiExpression });
+        useStore.getState().evaluate(id);
+        requestAnimationFrame(() => {
+            if (layoutRef.current) {
+                layoutRef.current.updateRootSize();
+                openPanelRight(layoutRef.current, 'Worksheet', { sourceId: id }, `${label} (#${id})`);
+            }
+        });
+    };
+
     return (
         <div className="flex flex-col w-screen h-screen bg-[#1e1e1e] overflow-hidden">
             <TopBar
+                activeView={activeView}
+                onChangeView={setActiveView}
                 onAddWorksheet={() => {
                     const id = useStore.getState().addSource();
                     if (layoutRef.current) {
@@ -97,8 +122,17 @@ export function App() {
                 }}
                 onOpenGuide={() => setIsGuideOpen(true)}
             />
-            <div ref={containerRef} className="flex-1 w-full relative min-h-0" />
-            <IntroModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} layoutRef={layoutRef} />
+            <div
+                ref={containerRef}
+                className={activeView === 'explorer' ? 'flex-1 w-full relative min-h-0' : 'hidden'}
+            />
+            {activeView === 'challenges' && <EduView onOpenInExplorer={handleOpenInExplorer} />}
+            <IntroModal
+                isOpen={isGuideOpen}
+                onClose={() => setIsGuideOpen(false)}
+                layoutRef={layoutRef}
+                onAfterLoadExample={() => setActiveView('explorer')}
+            />
         </div>
     );
 }

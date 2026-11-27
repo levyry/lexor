@@ -24,6 +24,8 @@ pub enum ReductionError {
     Engine(#[from] crate::core::engine::EngineError),
     #[error("Parsing error: {0}")]
     Parsing(#[from] lexor_parser::ParsingError),
+    #[error("Step limit exceeded ({0} steps)")]
+    StepLimitExceeded(usize),
 }
 
 type Result<T> = core::result::Result<T, ReductionError>;
@@ -38,6 +40,8 @@ impl ReductionStrategy {
     pub(crate) fn perform(
         self,
         engine: &mut Engine,
+        max_steps: Option<usize>,
+        steps_taken: &mut usize,
         callback: &mut Option<impl FnMut(EngineView)>,
     ) -> Result<()> {
         match self {
@@ -49,7 +53,7 @@ impl ReductionStrategy {
                     engine.subtree_root = next_root;
                     engine.spine.clear();
 
-                    Self::WeakHeadNormalForm.perform(engine, callback)?;
+                    Self::WeakHeadNormalForm.perform(engine, max_steps, steps_taken, callback)?;
 
                     let _head = engine.spine.pop();
                     for &app_node in &engine.spine {
@@ -96,8 +100,16 @@ impl ReductionStrategy {
                         false
                     };
 
-                    if is_reducible && let Some(f) = callback {
-                        f(EngineView::from_engine(engine));
+                    if is_reducible {
+                        if let Some(limit) = max_steps
+                            && *steps_taken >= limit
+                        {
+                            return Err(ReductionError::StepLimitExceeded(limit));
+                        }
+                        *steps_taken = steps_taken.saturating_add(1);
+                        if let Some(f) = callback {
+                            f(EngineView::from_engine(engine));
+                        }
                     }
 
                     prev_reduction = engine.reduce()?;
@@ -109,21 +121,44 @@ impl ReductionStrategy {
     }
 
     pub fn reduce(&self, input: &str) -> Result<String> {
+        self.reduce_bounded(input, None, true)
+    }
+
+    pub fn reduce_bounded(
+        &self,
+        input: &str,
+        max_steps: Option<usize>,
+        share_subtrees: bool,
+    ) -> Result<String> {
         let root = parse_ski(input)?;
 
         let mut engine = Engine::from_tree(root);
+        engine.share_subtrees = share_subtrees;
+        let mut steps_taken = 0;
 
-        self.perform(&mut engine, &mut None::<fn(EngineView)>)?;
+        self.perform(&mut engine, max_steps, &mut steps_taken, &mut None::<fn(EngineView)>)?;
 
         Ok(format!("{}", EngineView::from_engine(&engine)))
     }
 
-    pub fn reduce_with(&self, input: &str, mut callback: impl FnMut(EngineView)) -> Result<String> {
+    pub fn reduce_with(&self, input: &str, callback: impl FnMut(EngineView)) -> Result<String> {
+        self.reduce_with_bounded(input, None, true, callback)
+    }
+
+    pub fn reduce_with_bounded(
+        &self,
+        input: &str,
+        max_steps: Option<usize>,
+        share_subtrees: bool,
+        mut callback: impl FnMut(EngineView),
+    ) -> Result<String> {
         let root = parse_ski(input)?;
 
         let mut engine = Engine::from_tree(root);
+        engine.share_subtrees = share_subtrees;
+        let mut steps_taken = 0;
 
-        self.perform(&mut engine, &mut Some(&mut callback))?;
+        self.perform(&mut engine, max_steps, &mut steps_taken, &mut Some(&mut callback))?;
 
         engine.spine.clear();
         callback(EngineView::from_engine(&engine));
@@ -131,12 +166,24 @@ impl ReductionStrategy {
         Ok(format!("{}", EngineView::from_engine(&engine)))
     }
 
-    pub fn compute_with(&self, input: &str, mut callback: impl FnMut(EngineView)) -> Result<()> {
+    pub fn compute_with(&self, input: &str, callback: impl FnMut(EngineView)) -> Result<()> {
+        self.compute_with_bounded(input, None, true, callback)
+    }
+
+    pub fn compute_with_bounded(
+        &self,
+        input: &str,
+        max_steps: Option<usize>,
+        share_subtrees: bool,
+        mut callback: impl FnMut(EngineView),
+    ) -> Result<()> {
         let root = parse_ski(input)?;
 
         let mut engine = Engine::from_tree(root);
+        engine.share_subtrees = share_subtrees;
+        let mut steps_taken = 0;
 
-        self.perform(&mut engine, &mut Some(&mut callback))?;
+        self.perform(&mut engine, max_steps, &mut steps_taken, &mut Some(&mut callback))?;
 
         engine.spine.clear();
         callback(EngineView::from_engine(&engine));

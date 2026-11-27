@@ -69,6 +69,7 @@ pub fn reduce_expression(req: &ReductionRequest) -> ReductionResponse {
     if req.input.trim().is_empty() {
         return ReductionResponse {
             source_id: req.source_id,
+            result: None,
             steps: req.wants_steps.then_some(vec![]),
             graph_nodes: req.wants_graph.then_some(vec![]),
             error: None,
@@ -84,64 +85,86 @@ pub fn reduce_expression(req: &ReductionRequest) -> ReductionResponse {
         req.input.clone()
     };
 
+    if !req.wants_steps && !req.wants_graph {
+        return match req.strategy.reduce_bounded(
+            &effective_input,
+            req.max_steps,
+            req.share_subtrees,
+        ) {
+            Ok(final_expr) => ReductionResponse {
+                source_id: req.source_id,
+                result: Some(final_expr),
+                steps: None,
+                graph_nodes: None,
+                error: None,
+            },
+            Err(err) => ReductionResponse {
+                source_id: req.source_id,
+                result: None,
+                steps: None,
+                graph_nodes: None,
+                error: Some(err.to_string()),
+            },
+        };
+    }
+
     let mut steps: Vec<ReductionStep> = vec![];
     let mut graph: Vec<GraphStep> = vec![];
 
-    let result = req
-        .strategy
-        .compute_with(&effective_input, |view: EngineView| {
-            if req.wants_steps {
-                let step_tokens = view
-                    .tokenize()
-                    .into_iter()
-                    .map(|t| RenderToken {
-                        text: t.text,
-                        style: t.role.into(),
-                        node_key: t.key,
-                    })
-                    .collect();
+    let result = req.strategy.reduce_with_bounded(
+        &effective_input,
+        req.max_steps,
+        req.share_subtrees,
+        |view: EngineView| {
+                if req.wants_steps {
+                    let step_tokens = view
+                        .tokenize()
+                        .into_iter()
+                        .map(|t| RenderToken {
+                            text: t.text,
+                            style: t.role.into(),
+                            node_key: t.key,
+                        })
+                        .collect();
 
-                steps.push(step_tokens);
-            }
+                    steps.push(step_tokens);
+                }
 
-            if req.wants_graph {
-                let engine_graph = view.extract_graph();
-
-                let api_graph: Vec<NodeData> = engine_graph
-                    .into_iter()
-                    .map(|node| {
-                        let kind = match node.kind {
-                            EngineGraphNodeKind::App => ApiGraphNodeKind::App,
-                            EngineGraphNodeKind::Comb(node_comb) => {
-                                ApiGraphNodeKind::Comb(node_comb.into())
-                            }
-                            EngineGraphNodeKind::Prim(Literal::Num(n)) => ApiGraphNodeKind::Num(n),
-                            EngineGraphNodeKind::Prim(Literal::Op(op)) => {
-                                ApiGraphNodeKind::Op(op.to_string())
-                            }
-                        };
-
-                        NodeData {
+                if req.wants_graph {
+                    let api_graph: Vec<NodeData> = view
+                        .extract_graph()
+                        .into_iter()
+                        .map(|node| NodeData {
                             id: node.id,
-                            kind,
+                            kind: match node.kind {
+                                EngineGraphNodeKind::App => ApiGraphNodeKind::App,
+                                EngineGraphNodeKind::Comb(c) => ApiGraphNodeKind::Comb(c.into()),
+                                EngineGraphNodeKind::Prim(Literal::Num(n)) => {
+                                    ApiGraphNodeKind::Num(n)
+                                }
+                                EngineGraphNodeKind::Prim(Literal::Op(op)) => {
+                                    ApiGraphNodeKind::Op(op.to_string())
+                                }
+                            },
                             children: node.children,
-                        }
-                    })
-                    .collect();
+                        })
+                        .collect();
 
-                graph.push(api_graph);
-            }
-        });
+                    graph.push(api_graph);
+                }
+            });
 
     match result {
-        Ok(()) => ReductionResponse {
+        Ok(final_expr) => ReductionResponse {
             source_id: req.source_id,
+            result: Some(final_expr),
             steps: req.wants_steps.then_some(steps),
             graph_nodes: req.wants_graph.then_some(graph),
             error: None,
         },
         Err(err) => ReductionResponse {
             source_id: req.source_id,
+            result: None,
             steps: None,
             graph_nodes: None,
             error: Some(err.to_string()),
@@ -353,5 +376,58 @@ mod tests {
             ski_resp.lambda.as_deref(),
             Some(r"(\a.\b.\c.a c b) (\d.d)")
         );
+    }
+
+    #[test]
+    fn worker_reduction_returns_result_and_enforces_max_steps() {
+        let ok_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":false,"wants_graph":false,"max_steps":500,"input":"(S(KS)K) 1 2 3"}"#;
+        let ok_json = process_worker_job(ok_req);
+        let ok_parsed: WorkerResult = serde_json::from_str(&ok_json).unwrap();
+        let WorkerResult::Reduction(ok_resp) = ok_parsed else {
+            panic!("unexpected worker result");
+        };
+        assert!(ok_resp.error.is_none());
+        assert_eq!(ok_resp.result.as_deref(), Some("1(2 3)"));
+
+        let inf_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":false,"wants_graph":false,"max_steps":50,"input":"SII(SII)"}"#;
+        let inf_json = process_worker_job(inf_req);
+        let inf_parsed: WorkerResult = serde_json::from_str(&inf_json).unwrap();
+        let WorkerResult::Reduction(inf_resp) = inf_parsed else {
+            panic!("unexpected worker result");
+        };
+        assert_eq!(inf_resp.result, None);
+        assert_eq!(
+            inf_resp.error.as_deref(),
+            Some("Step limit exceeded (50 steps)")
+        );
+    }
+
+    #[test]
+    fn worker_reduction_toggles_subtree_sharing() {
+        let shared_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":true,"wants_graph":true,"share_subtrees":true,"input":"SII(1 + 2)"}"#;
+        let unshared_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":true,"wants_graph":true,"share_subtrees":false,"input":"SII(1 + 2)"}"#;
+
+        let WorkerResult::Reduction(shared) =
+            serde_json::from_str(&process_worker_job(shared_req)).unwrap()
+        else {
+            panic!("unexpected worker result");
+        };
+        let WorkerResult::Reduction(unshared) =
+            serde_json::from_str(&process_worker_job(unshared_req)).unwrap()
+        else {
+            panic!("unexpected worker result");
+        };
+
+        assert_eq!(shared.result.as_deref(), Some("3 3"));
+        assert_eq!(unshared.result.as_deref(), Some("3 3"));
+
+        let shared_steps = shared.steps.unwrap();
+        let unshared_steps = unshared.steps.unwrap();
+        assert_eq!(shared_steps.len(), 5);
+        assert_eq!(unshared_steps.len(), 6);
+
+        let shared_graphs = shared.graph_nodes.unwrap();
+        let unshared_graphs = unshared.graph_nodes.unwrap();
+        assert!(unshared_graphs.get(1).unwrap().len() > shared_graphs.get(1).unwrap().len());
     }
 }

@@ -1,29 +1,34 @@
-# Set up cargo chef and compiling for WASM
-FROM lukemathwalker/cargo-chef:latest AS chef
+# syntax=docker/dockerfile:1
+
+# Build Rust backend targeting WASM
+FROM rust:1-slim AS backend-builder
 WORKDIR /lexor
-RUN rustup target add wasm32-unknown-unknown \
-    && curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
 
-# Generate cargo chef recipe
-FROM chef AS prepare
-COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add wasm32-unknown-unknown \
+    && curl -sSf https://drager.github.io/wasm-pack/installer/init.sh | sh
 
-# Build backend targeting WASM
-FROM chef AS backend-builder
-COPY --from=prepare /lexor/recipe.json recipe.json
-RUN cargo chef cook --release --target wasm32-unknown-unknown \
-    --recipe-path recipe.json --package lexor-api
-COPY . .
-RUN wasm-pack build --release --target web \
-    --out-dir /lexor/frontend/combinator-explorer/src/wasm \
-    frontend/lexor-api
+COPY Cargo.toml Cargo.lock ./
+COPY backend ./backend
+COPY frontend/lexor-api ./frontend/lexor-api
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/root/.cache/.wasm-pack \
+    --mount=type=cache,target=/lexor/target \
+    wasm-pack build --release --target web \
+      --out-dir /lexor/frontend/combinator-explorer/src/wasm \
+      frontend/lexor-api
 
 # Build frontend
 FROM node:26-alpine AS frontend-builder
 WORKDIR /web
+
 COPY frontend/combinator-explorer/package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci
 
 COPY frontend/combinator-explorer ./
 COPY --from=backend-builder /lexor/frontend/combinator-explorer/src/wasm \
@@ -31,16 +36,23 @@ COPY --from=backend-builder /lexor/frontend/combinator-explorer/src/wasm \
 
 RUN npm run build
 
-# Serve
+# Serve static bundle
 FROM caddy:2-alpine AS runtime
 COPY --from=frontend-builder /web/dist /serve
 
-RUN echo -e ":5173 {\n\
-    root * /serve\n\
-    encode zstd gzip\n\
-    try_files {path} /index.html\n\
-    file_server\n\
-}" > /etc/caddy/Caddyfile
+COPY <<'EOF' /etc/caddy/Caddyfile
+{
+    auto_https off
+    admin off
+}
+
+:5173 {
+    root * /serve
+    encode zstd gzip
+    try_files {path} /index.html
+    file_server
+}
+EOF
 
 USER 10001:10001
 EXPOSE 5173

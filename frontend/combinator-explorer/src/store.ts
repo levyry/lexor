@@ -213,6 +213,7 @@ export const useStore = create<AppState>()(persist((set, get) => ({
                 wants_steps: true,
                 wants_graph: true,
                 desugar_church: src.desugarChurch ?? false,
+                share_subtrees: src.nodeSharing ?? true,
                 input: src.skiInput,
             });
             if (evalSeq[id] !== seq) return;

@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # Build Rust backend targeting WASM
 FROM rust:1-slim AS backend-builder
 WORKDIR /lexor
@@ -14,11 +12,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY backend ./backend
 COPY frontend/lexor-api ./frontend/lexor-api
 
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/root/.cache/.wasm-pack \
-    --mount=type=cache,target=/lexor/target \
-    wasm-pack build --release --target web \
+RUN wasm-pack build --release --target web \
       --out-dir /lexor/frontend/combinator-explorer/src/wasm \
       frontend/lexor-api
 
@@ -27,8 +21,7 @@ FROM node:26-alpine AS frontend-builder
 WORKDIR /web
 
 COPY frontend/combinator-explorer/package*.json ./
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci
+RUN npm ci
 
 COPY frontend/combinator-explorer ./
 COPY --from=backend-builder /lexor/frontend/combinator-explorer/src/wasm \
@@ -40,19 +33,7 @@ RUN npm run build
 FROM caddy:2-alpine AS runtime
 COPY --from=frontend-builder /web/dist /serve
 
-COPY <<'EOF' /etc/caddy/Caddyfile
-{
-    auto_https off
-    admin off
-}
-
-:5173 {
-    root * /serve
-    encode zstd gzip
-    try_files {path} /index.html
-    file_server
-}
-EOF
+RUN printf '{\n    auto_https off\n    admin off\n}\n\n:5173 {\n    root * /serve\n    encode zstd gzip\n    try_files {path} /index.html\n    file_server\n}\n' > /etc/caddy/Caddyfile
 
 USER 10001:10001
 EXPOSE 5173

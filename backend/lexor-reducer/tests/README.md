@@ -6,4 +6,4 @@ or
 ```bash
 cargo nextest run --run-ignored only
 ```
-at your convenience. Podman is required to run the tests.
+at your convenience. Docker is required to run the tests.

@@ -1,17 +1,8 @@
 #!/bin/bash
-
-#while true; do 
-#  # A netcat kimenetét egy belső blokknak adjuk át
-#  nc -l -p 1500 | while read line; do
-#    echo "got: $line"
-#    if [[ "$line" == *"/stop"* ]]; then exit; fi
-#    npx ski eval $line
-#    printf "trallala"
-#  done
-#done
-
-read line
-
-echo "Beérkező kérés: $line" >&2
-res=$(npx ski eval -q --max 100000 "$line")
-[ "$?" = "0" ] && echo -e "$res"
+read -r line
+res=$(./node_modules/.bin/ski eval -q --max 100000 --max-size 20000 "$line" 2>/dev/null)
+if [ "$?" = "0" ] && [ -n "$res" ]; then
+    printf 'OK:%s\n' "$res"
+else
+    printf 'ERR\n'
+fi

@@ -52,7 +52,6 @@ undocumented_unsafe_blocks = "deny"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-# missing_docs = "deny" # TODO: uncomment
 
 [profile.release]
 lto = true

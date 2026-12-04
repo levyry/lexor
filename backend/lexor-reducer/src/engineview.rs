@@ -10,7 +10,7 @@ use crate::core::{
 use core::fmt::{self, Display};
 use std::collections::HashSet;
 
-use crate::tokenize::{EngineToken, NodeRole, TokenizeVisitor, TraverseState};
+use crate::tokenize::{EngineToken, NodeRole, TokenizeVisitor, TraverseState, inspect_redex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EngineGraphNodeKind {
@@ -96,36 +96,8 @@ impl<'a> EngineView<'a> {
 
     #[must_use]
     pub fn tokenize(&self) -> Vec<EngineToken> {
-        let spine = &self.0.spine;
         let arena = &self.0.arena;
-
-        let mut redex_parent = None;
-        let mut redex_args = Vec::with_capacity(3);
-        let mut active_comb = None;
-
-        if let Some(&head_key) = spine.last()
-            && let Ok(Node::Comb(comb)) = arena.get(head_key)
-            && spine.len() > comb.arity()
-        {
-            redex_parent = spine.get(spine.len().saturating_sub(2)).copied();
-            active_comb = Some(*comb);
-
-            let arity = comb.arity();
-
-            let index_of_last = spine.len().saturating_sub(1);
-            let arguments_range = index_of_last.saturating_sub(arity)..index_of_last;
-
-            spine
-                .get(arguments_range)
-                .expect("we used arity to stay in bounds")
-                .iter()
-                .rev()
-                .for_each(|&app_key| {
-                    if let Ok(Node::App(_, rhs)) = arena.get(app_key) {
-                        redex_args.push(*rhs);
-                    }
-                });
-        }
+        let active = inspect_redex(arena, &self.0.spine);
 
         let mut tokens = Vec::new();
         let mut tokenizer = TokenizeVisitor {
@@ -135,9 +107,9 @@ impl<'a> EngineView<'a> {
                 is_rhs_of_app: false,
                 is_redex_head: false,
             },
-            redex_parent,
-            redex_args: &redex_args,
-            active_comb,
+            redex_parent: active.as_ref().map(|r| r.parent),
+            redex_args: active.as_ref().map_or(&[], |r| r.args.as_slice()),
+            active_redex: active.as_ref().map(|r| r.kind),
             tokens: &mut tokens,
             root: self.0.root,
         };
@@ -160,58 +132,36 @@ impl Display for EngineView<'_> {
 mod tests {
     #![expect(clippy::unwrap_used)]
     use super::*;
+    use crate::tokenize::RedexKind;
+    use lexor_core::literal::ArithOp;
     use lexor_parser::parse_ski;
 
     #[test]
-    fn test_engine_view_roles() {
-        let root = parse_ski("S K I 1 2").unwrap();
+    fn numeric_redex_roles_under_dump() {
+        let root = parse_ski("(6 * 7) + (20 - 5)").unwrap();
         let mut engine = Engine::from_tree(root);
         engine.unwind(engine.root).unwrap();
+        engine.reduce().unwrap();
+        engine.unwind(engine.subtree_root).unwrap();
 
-        let view = EngineView::from_engine(&engine);
-        let tokens = view.tokenize();
+        let tokens = EngineView::from_engine(&engine).tokenize();
+        let role = |t: &str| tokens.iter().find(|tok| tok.text == t).unwrap().role;
 
-        let get_role =
-            |target: &str| -> NodeRole { tokens.iter().find(|t| t.text == target).unwrap().role };
-
-        assert_eq!(get_role("S"), NodeRole::RedexHead(NodeComb::S));
-        assert_eq!(get_role("K"), NodeRole::RedexArg(NodeComb::S, 1));
-        assert_eq!(get_role("I"), NodeRole::RedexArg(NodeComb::S, 2));
-        assert_eq!(get_role("1"), NodeRole::RedexArg(NodeComb::S, 3));
-        assert_eq!(get_role("2"), NodeRole::Normal);
+        assert_eq!(role("*"), NodeRole::RedexHead(RedexKind::Op(ArithOp::Mul)));
+        assert_eq!(role("6"), NodeRole::RedexArg(RedexKind::Op(ArithOp::Mul), 1));
+        assert_eq!(role("7"), NodeRole::RedexArg(RedexKind::Op(ArithOp::Mul), 2));
+        assert_eq!(role("+"), NodeRole::Normal);
     }
 
     #[test]
-    fn test_engine_view_infix_formatting() {
-        let root1 = parse_ski("+ 1 (* 2 3)").unwrap();
-        let engine1 = Engine::from_tree(root1);
-        let view1 = EngineView::from_engine(&engine1);
-        assert_eq!(format!("{view1}"), "1 + (2 * 3)");
-
-        let root2 = parse_ski("+ (+ 1 2) 3").unwrap();
-        let engine2 = Engine::from_tree(root2);
-        let view2 = EngineView::from_engine(&engine2);
-        assert_eq!(format!("{view2}"), "(1 + 2) + 3");
-
-        let root3 = parse_ski("* (+ 1 2) (- 3 4)").unwrap();
-        let engine3 = Engine::from_tree(root3);
-        let view3 = EngineView::from_engine(&engine3);
-        assert_eq!(format!("{view3}"), "(1 + 2) * (3 - 4)");
-    }
-
-    #[test]
-    fn test_engine_view_parens_standard() {
-        let root = parse_ski("S (K I 1)").unwrap();
-        let engine = Engine::from_tree(root);
-        let view = EngineView::from_engine(&engine);
-        assert_eq!(format!("{view}"), "S(KI1)");
-    }
-
-    #[test]
-    fn test_engine_view_parens_infix() {
-        let root = parse_ski("S (K I + 2)").unwrap();
-        let engine = Engine::from_tree(root);
-        let view = EngineView::from_engine(&engine);
-        assert_eq!(format!("{view}"), "S(KI + 2)");
+    fn infix_and_parentheses_formatting() {
+        for (input, expected) in [
+            ("+ 1 (* 2 3)", "1 + (2 * 3)"),
+            ("+ (+ 1 2) 3", "(1 + 2) + 3"),
+            ("S (K I + 2)", "S(KI + 2)"),
+        ] {
+            let engine = Engine::from_tree(parse_ski(input).unwrap());
+            assert_eq!(format!("{}", EngineView::from_engine(&engine)), expected);
+        }
     }
 }

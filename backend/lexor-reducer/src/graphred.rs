@@ -3,7 +3,6 @@ use core::{
     hash::Hash,
 };
 
-use lexor_core::literal::Literal;
 use lexor_parser::parse_ski;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -18,17 +17,25 @@ use crate::{
 
 #[derive(Error, Debug, PartialEq, PartialOrd, Ord, Eq, Hash, Clone, Deserialize, Serialize)]
 pub enum ReductionError {
-    #[error("Arena error: {0}")]
+    #[error(transparent)]
     Arena(#[from] crate::core::arena::ArenaError),
-    #[error("Engine error: {0}")]
+    #[error(transparent)]
     Engine(#[from] crate::core::engine::EngineError),
-    #[error("Parsing error: {0}")]
+    #[error(transparent)]
     Parsing(#[from] lexor_parser::ParsingError),
     #[error("Step limit exceeded ({0} steps)")]
     StepLimitExceeded(usize),
 }
 
 type Result<T> = core::result::Result<T, ReductionError>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReductionMetrics {
+    pub steps: usize,
+    pub arena_nodes: usize,
+    pub arena_capacity: usize,
+    pub terminated: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ReductionStrategy {
@@ -52,6 +59,7 @@ impl ReductionStrategy {
                 while let Some(next_root) = work_stack.pop() {
                     engine.subtree_root = next_root;
                     engine.spine.clear();
+                    engine.last_evaluated = None;
 
                     Self::WeakHeadNormalForm.perform(engine, max_steps, steps_taken, callback)?;
 
@@ -78,27 +86,8 @@ impl ReductionStrategy {
 
                     engine.unwind(current)?;
 
-                    let is_reducible = if let Some(&head_key) = engine.spine.last() {
-                        match engine.arena.get(head_key) {
-                            Ok(Node::Comb(comb)) => engine.spine.len() > comb.arity(),
-                            Ok(Node::Prim(Literal::Op(op)))
-                                if engine.spine.len() > op.arity() =>
-                            {
-                                let sp_len = engine.spine.len();
-                                let inner_key = engine.spine.get(sp_len.saturating_sub(2)).copied();
-                                let outer_key = engine.spine.get(sp_len.saturating_sub(3)).copied();
-                                let is_num = |k| {
-                                    matches!(engine.arena.get(k), Ok(Node::Prim(Literal::Num(_))))
-                                };
-                                let arg0_ok = inner_key.and_then(|k| engine.arena.get_arg(k).ok()).is_some_and(is_num);
-                                let arg1_ok = outer_key.and_then(|k| engine.arena.get_arg(k).ok()).is_some_and(is_num);
-                                arg0_ok && arg1_ok
-                            }
-                            _ => false,
-                        }
-                    } else {
-                        false
-                    };
+                    let is_reducible =
+                        crate::tokenize::inspect_redex(&engine.arena, &engine.spine).is_some();
 
                     if is_reducible {
                         if let Some(limit) = max_steps
@@ -139,6 +128,61 @@ impl ReductionStrategy {
         self.perform(&mut engine, max_steps, &mut steps_taken, &mut None::<fn(EngineView)>)?;
 
         Ok(format!("{}", EngineView::from_engine(&engine)))
+    }
+
+    pub fn reduce_ast_with_metrics(
+        &self,
+        root: lexor_core::combinator::Combinator,
+        max_steps: Option<usize>,
+        share_subtrees: bool,
+        initial_capacity: usize,
+    ) -> Result<ReductionMetrics> {
+        self.reduce_ast_ref_with_metrics(&root, max_steps, share_subtrees, initial_capacity)
+    }
+
+    pub fn reduce_ast_ref_with_metrics(
+        &self,
+        root: &lexor_core::combinator::Combinator,
+        max_steps: Option<usize>,
+        share_subtrees: bool,
+        initial_capacity: usize,
+    ) -> Result<ReductionMetrics> {
+        self.reduce_ast_ref_bounded_with_metrics(root, max_steps, None, share_subtrees, initial_capacity)
+    }
+
+    pub fn reduce_ast_ref_bounded_with_metrics(
+        &self,
+        root: &lexor_core::combinator::Combinator,
+        max_steps: Option<usize>,
+        max_nodes: Option<usize>,
+        share_subtrees: bool,
+        initial_capacity: usize,
+    ) -> Result<ReductionMetrics> {
+        let mut engine = Engine::from_tree_ref_with_capacity(root, initial_capacity);
+        engine.share_subtrees = share_subtrees;
+        engine.max_nodes = max_nodes;
+        let mut steps_taken = 0;
+
+        let terminated = match self.perform(
+            &mut engine,
+            max_steps,
+            &mut steps_taken,
+            &mut None::<fn(EngineView)>,
+        ) {
+            Ok(()) => true,
+            Err(
+                ReductionError::StepLimitExceeded(_)
+                | ReductionError::Engine(crate::core::engine::EngineError::NodeLimitExceeded(_)),
+            ) => false,
+            Err(err) => return Err(err),
+        };
+
+        Ok(ReductionMetrics {
+            steps: steps_taken,
+            arena_nodes: engine.arena.len(),
+            arena_capacity: engine.arena.capacity(),
+            terminated,
+        })
     }
 
     pub fn reduce_with(&self, input: &str, callback: impl FnMut(EngineView)) -> Result<String> {

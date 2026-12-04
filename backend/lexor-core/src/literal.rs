@@ -17,6 +17,12 @@ impl fmt::Display for Literal {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OpResult {
+    Num(i64),
+    Bool(bool),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ArithOp {
     Add,
@@ -51,38 +57,45 @@ impl ArithOp {
     }
 
     #[must_use]
-    pub fn apply(self, a: i64, b: i64) -> Option<i64> {
+    pub fn apply(self, a: i64, b: i64) -> Option<OpResult> {
         match self {
-            Self::Add => a.checked_add(b),
-            Self::Sub => a.checked_sub(b),
-            Self::Mul => a.checked_mul(b),
+            Self::Add => a.checked_add(b).map(OpResult::Num),
+            Self::Sub => a.checked_sub(b).map(OpResult::Num),
+            Self::Mul => a.checked_mul(b).map(OpResult::Num),
             Self::Div => {
                 if b == 0 {
                     None
                 } else {
-                    a.checked_div(b)
+                    a.checked_div(b).map(OpResult::Num)
                 }
             }
-            Self::Pow => u32::try_from(b).ok().and_then(|exp| a.checked_pow(exp)),
-            Self::Eq => Some(i64::from(a == b)),
-            Self::Lt => Some(i64::from(a < b)),
-            Self::Gt => Some(i64::from(a > b)),
+            Self::Pow => u32::try_from(b)
+                .ok()
+                .and_then(|exp| a.checked_pow(exp))
+                .map(OpResult::Num),
+            Self::Eq => Some(OpResult::Bool(a == b)),
+            Self::Lt => Some(OpResult::Bool(a < b)),
+            Self::Gt => Some(OpResult::Bool(a > b)),
         }
     }
 
     #[must_use]
-    pub const fn from_char(c: char) -> Option<Self> {
-        match c {
-            '+' => Some(Self::Add),
-            '-' => Some(Self::Sub),
-            '*' => Some(Self::Mul),
-            '/' => Some(Self::Div),
-            '^' => Some(Self::Pow),
-            '=' => Some(Self::Eq),
-            '<' => Some(Self::Lt),
-            '>' => Some(Self::Gt),
-            _ => None,
+    pub fn from_prefix(s: &str) -> Option<(Self, usize)> {
+        if s.starts_with("==") {
+            return Some((Self::Eq, 2));
         }
+        let c = s.chars().next()?;
+        let op = match c {
+            '+' => Self::Add,
+            '-' => Self::Sub,
+            '*' => Self::Mul,
+            '/' => Self::Div,
+            '^' => Self::Pow,
+            '<' => Self::Lt,
+            '>' => Self::Gt,
+            _ => return None,
+        };
+        Some((op, 1))
     }
 }
 
@@ -94,7 +107,7 @@ impl fmt::Display for ArithOp {
             Self::Mul => "*",
             Self::Div => "/",
             Self::Pow => "^",
-            Self::Eq => "=",
+            Self::Eq => "==",
             Self::Lt => "<",
             Self::Gt => ">",
         })

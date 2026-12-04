@@ -1,6 +1,6 @@
 use arrayvec::ArrayVec;
 use lexor_core::combinator::Combinator;
-use lexor_core::literal::Literal;
+use lexor_core::literal::{Literal, OpResult};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -19,6 +19,8 @@ pub enum EngineError {
     BadReduce,
     #[error("{0}")]
     MissingKey(#[from] super::arena::ArenaError),
+    #[error("arena node limit exceeded ({0} nodes)")]
+    NodeLimitExceeded(usize),
 }
 
 type Result<T> = core::result::Result<T, EngineError>;
@@ -35,17 +37,29 @@ pub struct Engine {
     pub root: NodeKey,
     pub subtree_root: NodeKey,
     pub spine: Vec<NodeKey>,
-    pub dump: Vec<(Vec<NodeKey>, NodeKey)>,
+    pub dump: Vec<(Vec<NodeKey>, NodeKey, NodeKey)>,
+    pub last_evaluated: Option<NodeKey>,
     pub arena: Arena,
     pub share_subtrees: bool,
+    pub max_nodes: Option<usize>,
 }
 
 impl Engine {
     #[must_use]
     pub fn from_tree(root: Combinator) -> Self {
-        let mut arena = Arena::presized(PRESIZE);
+        Self::from_tree_with_capacity(root, PRESIZE)
+    }
 
-        let root = arena.flatten(root);
+    #[must_use]
+    pub fn from_tree_with_capacity(root: Combinator, capacity: usize) -> Self {
+        Self::from_tree_ref_with_capacity(&root, capacity)
+    }
+
+    #[must_use]
+    pub fn from_tree_ref_with_capacity(root: &Combinator, capacity: usize) -> Self {
+        let mut arena = Arena::presized(capacity);
+
+        let root = arena.flatten_ref(root);
 
         Self {
             root,
@@ -53,7 +67,9 @@ impl Engine {
             subtree_root: root,
             spine: vec![],
             dump: vec![],
+            last_evaluated: None,
             share_subtrees: true,
+            max_nodes: None,
         }
     }
 
@@ -61,8 +77,6 @@ impl Engine {
 
     pub(crate) fn unwind(&mut self, current: NodeKey) -> Result<()> {
         let mut current = current;
-        // TODO: Rewrite this using a while loop so the control flow
-        //       is less obfuscated.
         loop {
             let resolved = self.arena.resolve(current);
             match self.arena.get_raw(resolved) {
@@ -84,11 +98,13 @@ impl Engine {
     }
 
     fn restore_from_dump(&mut self) -> ReductionState {
-        if let Some((spine, subtree_root)) = self.dump.pop() {
+        if let Some((spine, subtree_root, evaluated_arg)) = self.dump.pop() {
             self.spine = spine;
             self.subtree_root = subtree_root;
+            self.last_evaluated = Some(evaluated_arg);
             ReductionState::Reduced
         } else {
+            self.last_evaluated = None;
             ReductionState::Halted
         }
     }
@@ -117,17 +133,10 @@ impl Engine {
                 let roots: ArrayVec<NodeKey, 3> =
                     self.spine.drain(drain_index..spine_len).collect();
 
-                // TODO: Look into refactoring this to be prettier maybe?
-                let args: Result<ArrayVec<NodeKey, 3>> = roots
-                    .iter()
-                    .rev()
-                    .map(|&key| self.arena.get_arg(key))
-                    .try_fold(ArrayVec::<NodeKey, 3>::new(), |mut unrolled, result| {
-                        unrolled.push(result?);
-                        Ok(unrolled)
-                    });
-
-                let args = args?;
+                let mut args = ArrayVec::<NodeKey, 3>::new();
+                for &key in roots.iter().rev() {
+                    args.push(self.arena.get_arg(key)?);
+                }
 
                 let result = match redex {
                     NodeComb::I | NodeComb::K => Node::Indirection(args[0]),
@@ -135,8 +144,13 @@ impl Engine {
                         let z_rhs = if self.share_subtrees {
                             args[2]
                         } else {
-                            self.arena.deep_clone(args[2])?
+                            self.arena.deep_clone_bounded(args[2], self.max_nodes)?
                         };
+                        if let Some(limit) = self.max_nodes
+                            && self.arena.len() >= limit
+                        {
+                            return Err(EngineError::NodeLimitExceeded(limit));
+                        }
                         let xz = self.arena.insert(Node::App(args[0], args[2]));
                         let yz = self.arena.insert(Node::App(args[1], z_rhs));
                         Node::App(xz, yz)
@@ -152,6 +166,7 @@ impl Engine {
                 };
 
                 self.arena.replace(roots[0], result);
+                self.last_evaluated = None;
                 Ok(ReductionState::Reduced)
             }
             Node::Prim(Literal::Op(op)) => {
@@ -183,18 +198,28 @@ impl Engine {
                     _ => None,
                 };
 
+                let just_evaluated = self.last_evaluated.take();
+
                 if num0.is_none() {
+                    if just_evaluated == Some(arg0_key) {
+                        self.spine.push(redex_key);
+                        return Ok(self.restore_from_dump());
+                    }
                     let saved_spine = std::mem::take(&mut self.spine);
                     let saved_root = self.subtree_root;
-                    self.dump.push((saved_spine, saved_root));
+                    self.dump.push((saved_spine, saved_root, arg0_key));
                     self.subtree_root = arg0_key;
                     return Ok(ReductionState::Reduced);
                 }
 
                 if num1.is_none() {
+                    if just_evaluated == Some(arg1_key) {
+                        self.spine.push(redex_key);
+                        return Ok(self.restore_from_dump());
+                    }
                     let saved_spine = std::mem::take(&mut self.spine);
                     let saved_root = self.subtree_root;
-                    self.dump.push((saved_spine, saved_root));
+                    self.dump.push((saved_spine, saved_root, arg1_key));
                     self.subtree_root = arg1_key;
                     return Ok(ReductionState::Reduced);
                 }
@@ -205,7 +230,16 @@ impl Engine {
                     let drain_index = spine_len.saturating_sub(arg_count);
                     let roots: ArrayVec<NodeKey, 3> =
                         self.spine.drain(drain_index..spine_len).collect();
-                    self.arena.replace(roots[0], Node::Prim(Literal::Num(res)));
+                    let result_node = match res {
+                        OpResult::Num(n) => Node::Prim(Literal::Num(n)),
+                        OpResult::Bool(true) => Node::Comb(NodeComb::K),
+                        OpResult::Bool(false) => {
+                            let k = self.arena.insert(Node::Comb(NodeComb::K));
+                            let i = self.arena.insert(Node::Comb(NodeComb::I));
+                            Node::App(k, i)
+                        }
+                    };
+                    self.arena.replace(roots[0], result_node);
                     return Ok(ReductionState::Reduced);
                 }
 

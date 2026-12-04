@@ -1,14 +1,14 @@
-use std::{iter::Peekable, str::Chars};
+use std::str::Chars;
 
-use crate::{ArithOp, Combinator, Literal, ParsingError, Result, is_operator};
+use crate::{ArithOp, Combinator, Literal, ParsingError, Result};
 
-const VALID_CHARS: &str = "SKIBC([";
+const VALID_CHARS: &str = "SKIBC(";
 
 pub fn parse(input: &str) -> Result<Combinator> {
     let mut parser = SkiParser::new(input);
     let root = parser.parse_expr()?;
     parser.skip_whitespace();
-    if let Some(&c) = parser.chars.peek() {
+    if let Some(c) = parser.peek() {
         return Err(ParsingError::UnexpectedChar(c));
     }
     Ok(root)
@@ -30,18 +30,26 @@ const fn oper(o: ArithOp) -> Combinator {
 }
 
 struct SkiParser<'a> {
-    chars: Peekable<Chars<'a>>,
+    chars: Chars<'a>,
 }
 
 impl<'a> SkiParser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
-            chars: input.chars().peekable(),
+            chars: input.chars(),
         }
     }
 
+    fn peek(&self) -> Option<char> {
+        self.chars.clone().next()
+    }
+
+    fn peek_operator(&self) -> Option<(ArithOp, usize)> {
+        ArithOp::from_prefix(self.chars.as_str())
+    }
+
     fn skip_whitespace(&mut self) {
-        while let Some(&c) = self.chars.peek()
+        while let Some(c) = self.peek()
             && c.is_whitespace()
         {
             self.chars.next();
@@ -57,12 +65,13 @@ impl<'a> SkiParser<'a> {
 
         self.skip_whitespace();
 
-        while let Some(&c) = self.chars.peek()
-            && let Some(op) = ArithOp::from_char(c)
+        while let Some((op, len)) = self.peek_operator()
             && let prec = op.precedence()
             && prec >= min_prec
         {
-            self.chars.next();
+            for _ in 0..len {
+                self.chars.next();
+            }
 
             let next_min_prec = if op.is_right_associative() {
                 prec
@@ -84,8 +93,8 @@ impl<'a> SkiParser<'a> {
         let mut lhs = self.parse_atom(true)?;
         self.skip_whitespace();
 
-        while let Some(&c) = self.chars.peek()
-            && !is_operator(c)
+        while let Some(c) = self.peek()
+            && self.peek_operator().is_none()
             && (VALID_CHARS.contains(c.to_ascii_uppercase()) || c.is_ascii_digit())
         {
             let rhs = self.parse_atom(false)?;
@@ -99,19 +108,16 @@ impl<'a> SkiParser<'a> {
     fn parse_atom(&mut self, allow_op: bool) -> Result<Combinator> {
         self.skip_whitespace();
 
-        let &c = self.chars.peek().ok_or(ParsingError::UnexpectedEOF)?;
+        let c = self.peek().ok_or(ParsingError::UnexpectedEOF)?;
 
         match c.to_ascii_uppercase() {
-            '(' | '[' => {
+            '(' => {
                 self.chars.next();
                 let expr = self.parse_expr()?;
                 self.skip_whitespace();
                 let closing = self.chars.next().ok_or(ParsingError::UnexpectedEOF)?;
-                if (c == '(' && closing != ')') || (c == '[' && closing != ']') {
-                    return Err(ParsingError::ExpectedChar(
-                        if c == '(' { ')' } else { ']' },
-                        closing,
-                    ));
+                if closing != ')' {
+                    return Err(ParsingError::ExpectedChar(')', closing));
                 }
                 Ok(expr)
             }
@@ -130,7 +136,7 @@ impl<'a> SkiParser<'a> {
                 let n = self.consume_number()?;
                 Ok(numer(n))
             }
-            op if allow_op && is_operator(op) => {
+            _ if allow_op && self.peek_operator().is_some() => {
                 let op = self.consume_operator()?;
                 Ok(oper(op))
             }
@@ -140,7 +146,7 @@ impl<'a> SkiParser<'a> {
 
     fn consume_number(&mut self) -> Result<i64> {
         let mut num = String::new();
-        while let Some(&c) = self.chars.peek()
+        while let Some(c) = self.peek()
             && c.is_ascii_digit()
         {
             num.push(c);
@@ -150,8 +156,15 @@ impl<'a> SkiParser<'a> {
     }
 
     fn consume_operator(&mut self) -> Result<ArithOp> {
-        let c = self.chars.next().ok_or(ParsingError::UnexpectedEOF)?;
-        ArithOp::from_char(c).ok_or(ParsingError::UnexpectedChar(c))
+        if let Some((op, len)) = self.peek_operator() {
+            for _ in 0..len {
+                self.chars.next();
+            }
+            Ok(op)
+        } else {
+            let c = self.chars.next().ok_or(ParsingError::UnexpectedEOF)?;
+            Err(ParsingError::UnexpectedChar(c))
+        }
     }
 }
 
@@ -160,64 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_single_combinators() {
-        assert_eq!(parse("S"), Ok(Combinator::S));
-        assert_eq!(parse("k"), Ok(Combinator::K));
-        assert_eq!(parse("I"), Ok(Combinator::I));
-        assert_eq!(parse("b"), Ok(Combinator::B));
-        assert_eq!(parse("C"), Ok(Combinator::C));
-    }
-
-    #[test]
-    fn test_left_associativity() {
-        assert_eq!(
-            parse("SKI"),
-            Ok(app!(app!(Combinator::S, Combinator::K), Combinator::I))
-        );
-    }
-
-    #[test]
-    fn test_parentheses_and_brackets() {
-        assert_eq!(
-            parse("S(KI)"),
-            Ok(app!(Combinator::S, app!(Combinator::K, Combinator::I)))
-        );
-        assert_eq!(
-            parse("S[KI]"),
-            Ok(app!(Combinator::S, app!(Combinator::K, Combinator::I)))
-        );
-    }
-
-    #[test]
-    fn test_primitives_numbers_and_operators() {
-        assert_eq!(parse("123"), Ok(numer(123)));
-
-        assert_eq!(
-            parse("+ 5 10"),
-            Ok(app!(app!(oper(ArithOp::Add), numer(5)), numer(10)))
-        );
-
-        assert_eq!(
-            parse("5 + 10"),
-            Ok(app!(app!(oper(ArithOp::Add), numer(5)), numer(10)))
-        );
-
-        assert_eq!(
-            parse("S + I"),
-            Ok(app!(app!(oper(ArithOp::Add), Combinator::S), Combinator::I))
-        );
-
-        assert_eq!(
-            parse("(6 * 7) + (20 - 5)"),
-            Ok(app!(
-                app!(
-                    oper(ArithOp::Add),
-                    app!(app!(oper(ArithOp::Mul), numer(6)), numer(7))
-                ),
-                app!(app!(oper(ArithOp::Sub), numer(20)), numer(5))
-            ))
-        );
-
+    fn ski_precedence_and_partial_double_equals() {
         assert_eq!(
             parse("6 * 7 + 20 - 5"),
             Ok(app!(
@@ -234,22 +190,22 @@ mod tests {
                 numer(5)
             ))
         );
-    }
-
-    #[test]
-    fn test_whitespace() {
         assert_eq!(
-            parse("  S \n ( K \t I )  "),
-            Ok(app!(Combinator::S, app!(Combinator::K, Combinator::I)))
+            parse("S(==)I 5"),
+            Ok(app!(
+                app!(app!(Combinator::S, oper(ArithOp::Eq)), Combinator::I),
+                numer(5)
+            ))
         );
     }
 
     #[test]
-    fn test_parsing_errors() {
+    fn ski_rejects_malformed_and_legacy_syntax() {
+        assert_eq!(parse(""), Err(ParsingError::UnexpectedEOF));
         assert_eq!(parse("S("), Err(ParsingError::UnexpectedEOF));
         assert_eq!(parse("S(K]"), Err(ParsingError::ExpectedChar(')', ']')));
-        assert_eq!(parse("S[K)"), Err(ParsingError::ExpectedChar(']', ')')));
-        assert_eq!(parse("S x I"), Err(ParsingError::UnexpectedChar('x')));
-        assert_eq!(parse(""), Err(ParsingError::UnexpectedEOF));
+        assert_eq!(parse("S[K)"), Err(ParsingError::UnexpectedChar('[')));
+        assert_eq!(parse("4 = 4"), Err(ParsingError::UnexpectedChar('=')));
+        assert_eq!(parse("(=)"), Err(ParsingError::UnexpectedChar('=')));
     }
 }

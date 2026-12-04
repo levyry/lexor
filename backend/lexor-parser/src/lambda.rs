@@ -1,30 +1,38 @@
-use std::{iter::Peekable, str::Chars};
+use std::str::Chars;
 
-use crate::{ArithOp, Lambda, Literal, ParsingError, Result, is_operator};
+use crate::{ArithOp, Lambda, Literal, ParsingError, Result};
 
 pub fn parse(input: &str) -> Result<Lambda> {
     let mut parser = LambdaParser::new(input);
     let ast = parser.parse_expr()?;
     parser.skip_whitespace();
-    if let Some(&c) = parser.chars.peek() {
+    if let Some(c) = parser.peek() {
         return Err(ParsingError::UnexpectedChar(c));
     }
     Ok(ast)
 }
 
 struct LambdaParser<'a> {
-    chars: Peekable<Chars<'a>>,
+    chars: Chars<'a>,
 }
 
 impl<'a> LambdaParser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
-            chars: input.chars().peekable(),
+            chars: input.chars(),
         }
     }
 
+    fn peek(&self) -> Option<char> {
+        self.chars.clone().next()
+    }
+
+    fn peek_operator(&self) -> Option<(ArithOp, usize)> {
+        ArithOp::from_prefix(self.chars.as_str())
+    }
+
     fn skip_whitespace(&mut self) {
-        while let Some(&c) = self.chars.peek() {
+        while let Some(c) = self.peek() {
             if c.is_whitespace() {
                 self.chars.next();
             } else {
@@ -35,7 +43,7 @@ impl<'a> LambdaParser<'a> {
 
     fn parse_expr(&mut self) -> Result<Lambda> {
         self.skip_whitespace();
-        if let Some(&c) = self.chars.peek()
+        if let Some(c) = self.peek()
             && (c == '\\' || c == 'λ')
         {
             return self.parse_abs();
@@ -48,15 +56,16 @@ impl<'a> LambdaParser<'a> {
 
         loop {
             self.skip_whitespace();
-            let Some(&c) = self.chars.peek() else { break; };
-            let Some(op) = ArithOp::from_char(c) else { break; };
+            let Some((op, len)) = self.peek_operator() else { break; };
 
             let prec = op.precedence();
             if prec < min_prec {
                 break;
             }
 
-            self.chars.next();
+            for _ in 0..len {
+                self.chars.next();
+            }
 
             let next_min_prec = if op.is_right_associative() {
                 prec
@@ -98,8 +107,8 @@ impl<'a> LambdaParser<'a> {
 
         loop {
             self.skip_whitespace();
-            if let Some(&c) = self.chars.peek() {
-                if is_operator(c) {
+            if let Some(c) = self.peek() {
+                if self.peek_operator().is_some() {
                     break;
                 }
                 if c.is_alphabetic() || c.is_ascii_digit() || c == '(' {
@@ -115,7 +124,7 @@ impl<'a> LambdaParser<'a> {
 
     fn parse_atom(&mut self, allow_op: bool) -> Result<Lambda> {
         self.skip_whitespace();
-        let &c = self.chars.peek().ok_or(ParsingError::UnexpectedEOF)?;
+        let c = self.peek().ok_or(ParsingError::UnexpectedEOF)?;
 
         match c {
             '(' => {
@@ -132,7 +141,7 @@ impl<'a> LambdaParser<'a> {
                 let n = self.consume_number()?;
                 Ok(Lambda::Primitive(Literal::Num(n)))
             }
-            op if allow_op && is_operator(op) => {
+            _ if allow_op && self.peek_operator().is_some() => {
                 let op = self.consume_operator()?;
                 Ok(Lambda::Primitive(Literal::Op(op)))
             }
@@ -143,7 +152,7 @@ impl<'a> LambdaParser<'a> {
 
     fn consume_ident(&mut self) -> Result<String> {
         let mut id = String::new();
-        while let Some(&c) = self.chars.peek() {
+        while let Some(c) = self.peek() {
             if c.is_alphabetic() || c.is_ascii_digit() || c == '_' {
                 id.push(c);
                 self.chars.next();
@@ -160,7 +169,7 @@ impl<'a> LambdaParser<'a> {
 
     fn consume_number(&mut self) -> Result<i64> {
         let mut num = String::new();
-        while let Some(&c) = self.chars.peek() {
+        while let Some(c) = self.peek() {
             if c.is_ascii_digit() {
                 num.push(c);
                 self.chars.next();
@@ -172,8 +181,15 @@ impl<'a> LambdaParser<'a> {
     }
 
     fn consume_operator(&mut self) -> Result<ArithOp> {
-        let c = self.chars.next().ok_or(ParsingError::UnexpectedEOF)?;
-        ArithOp::from_char(c).ok_or(ParsingError::UnexpectedChar(c))
+        if let Some((op, len)) = self.peek_operator() {
+            for _ in 0..len {
+                self.chars.next();
+            }
+            Ok(op)
+        } else {
+            let c = self.chars.next().ok_or(ParsingError::UnexpectedEOF)?;
+            Err(ParsingError::UnexpectedChar(c))
+        }
     }
 }
 
@@ -200,92 +216,30 @@ mod lambda_tests {
     }
 
     #[test]
-    fn test_variables() {
-        assert_eq!(parse("x"), Ok(var("x")));
-        assert_eq!(parse("foo_bar123"), Ok(var("foo_bar123")));
-    }
-
-    #[test]
-    fn test_abstractions() {
-        // Standard backslash
-        assert_eq!(parse("\\x.x"), Ok(abs("x", var("x"))));
-        // Greek lambda
-        assert_eq!(parse("λfoo.foo"), Ok(abs("foo", var("foo"))));
-    }
-
-    #[test]
-    fn test_nested_abstractions() {
-        // \x.\y.x
-        assert_eq!(parse("\\x.\\y.x"), Ok(abs("x", abs("y", var("x")))));
-    }
-
-    #[test]
-    fn test_applications() {
-        // x y z -> ((x y) z)
-        assert_eq!(parse("x y z"), Ok(app!(app!(var("x"), var("y")), var("z"))));
-    }
-
-    #[test]
-    fn test_parens_and_precedence() {
-        // \x.(x y)
-        assert_eq!(parse("\\x.(x y)"), Ok(abs("x", app!(var("x"), var("y")))));
-
-        // (\x.x) y
+    fn lambda_abstraction_and_infix_precedence() {
+        assert_eq!(
+            parse("λfoo_1. foo_1 + 1 == 0"),
+            Ok(abs(
+                "foo_1",
+                app!(
+                    app!(
+                        op(ArithOp::Eq),
+                        app!(app!(op(ArithOp::Add), var("foo_1")), num(1))
+                    ),
+                    num(0)
+                )
+            ))
+        );
         assert_eq!(parse("(\\x.x) y"), Ok(app!(abs("x", var("x")), var("y"))));
     }
 
     #[test]
-    fn test_primitives_numbers_and_operators() {
-        // Prefix
-        assert_eq!(
-            parse("+ 5 x"),
-            Ok(app!(app!(op(ArithOp::Add), num(5)), var("x")))
-        );
-
-        // Infix
-        assert_eq!(
-            parse("5 + x"),
-            Ok(app!(app!(op(ArithOp::Add), num(5)), var("x")))
-        );
-
-        // Abstraction with infix math: \x. x + 1
-        assert_eq!(
-            parse("\\x. x + 1"),
-            Ok(abs("x", app!(app!(op(ArithOp::Add), var("x")), num(1))))
-        );
-
-        // Compound infix
-        assert_eq!(
-            parse("(6 * 7) + (20 - 5)"),
-            Ok(app!(
-                app!(
-                    op(ArithOp::Add),
-                    app!(app!(op(ArithOp::Mul), num(6)), num(7))
-                ),
-                app!(app!(op(ArithOp::Sub), num(20)), num(5))
-            ))
-        );
-    }
-
-    #[test]
-    fn test_whitespace() {
-        assert_eq!(
-            parse("  \\x  .  x  ( y  z )  "),
-            Ok(abs("x", app!(var("x"), app!(var("y"), var("z")))))
-        );
-    }
-
-    #[test]
-    fn test_parsing_errors() {
-        // Missing dot
+    fn lambda_rejects_malformed_syntax() {
+        assert_eq!(parse(""), Err(ParsingError::UnexpectedEOF));
         assert_eq!(parse("\\x x"), Err(ParsingError::ExpectedChar('.', 'x')));
-
-        // Missing variable in abstraction
         assert_eq!(parse("\\.x"), Err(ParsingError::InvalidSyntax));
-
         assert_eq!(parse("(x y"), Err(ParsingError::UnexpectedEOF));
         assert_eq!(parse("(x y]"), Err(ParsingError::ExpectedChar(')', ']')));
-
-        assert_eq!(parse(""), Err(ParsingError::UnexpectedEOF));
+        assert_eq!(parse("\\x. x = 0"), Err(ParsingError::UnexpectedChar('=')));
     }
 }

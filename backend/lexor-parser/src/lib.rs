@@ -26,7 +26,3 @@ pub enum ParsingError {
 }
 
 type Result<T> = std::result::Result<T, ParsingError>;
-
-const fn is_operator(c: char) -> bool {
-    ArithOp::from_char(c).is_some()
-}

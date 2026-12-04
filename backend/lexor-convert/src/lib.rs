@@ -17,7 +17,7 @@ pub mod naive;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ConversionError {
-    #[error("Syntax error: {0}")]
+    #[error(transparent)]
     Parse(#[from] ParsingError),
     #[error("Unbound free variable '{0}': lambda expression must be closed")]
     FreeVariable(String),

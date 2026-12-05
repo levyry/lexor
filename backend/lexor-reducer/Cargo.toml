@@ -18,4 +18,8 @@ lexor-parser = { workspace = true }
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }
-proptest = "1.4"
+proptest = "1.12"
+
+[[bench]]
+name = "reduction_bench"
+harness = false

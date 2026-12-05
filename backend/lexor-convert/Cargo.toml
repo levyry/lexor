@@ -11,7 +11,13 @@ lexor-parser = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
 lexor-reducer = { workspace = true }
+proptest = "1.12"
+
+[[bench]]
+name = "conversion_bench"
+harness = false
 
 [lints]
 workspace = true

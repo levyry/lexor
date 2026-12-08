@@ -49,6 +49,7 @@ pub struct ApiStateEdge {
     pub from: usize,
     pub to: usize,
     pub is_normal_order: bool,
+    pub is_applicative_order: bool,
     pub transition_tokens: Vec<RenderToken>,
 }
 

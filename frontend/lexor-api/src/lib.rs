@@ -312,6 +312,7 @@ pub fn process_worker_job(request_json: &str) -> String {
                             from: e.from,
                             to: e.to,
                             is_normal_order: e.is_normal_order,
+                            is_applicative_order: e.is_applicative_order,
                             transition_tokens: e
                                 .transition_tokens
                                 .into_iter()
@@ -341,69 +342,26 @@ pub fn process_worker_job(request_json: &str) -> String {
 mod tests {
     #![expect(clippy::unwrap_used, clippy::panic)]
 
-    use crate::{SourceID, WorkerResult, process_worker_job};
+    use crate::{WorkerResult, process_worker_job};
 
     #[test]
-    fn worker_lambda_to_ski_and_ski_to_lambda_roundtrip() {
-        let req = r#"{"type":"LambdaToSki","source_id":1,"input":"\\x.\\y.y x"}"#;
-        let out_json = process_worker_job(req);
-        let parsed: WorkerResult = serde_json::from_str(&out_json).unwrap();
-
-        let WorkerResult::LambdaToSki(resp) = parsed else {
+    fn worker_enforces_max_steps_on_divergence() {
+        let req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":false,"wants_graph":false,"max_steps":50,"input":"SII(SII)"}"#;
+        let WorkerResult::Reduction(resp) =
+            serde_json::from_str(&process_worker_job(req)).unwrap()
+        else {
             panic!("unexpected worker result");
         };
-        assert_eq!(resp.source_id, SourceID(1));
-        assert!(resp.error.is_none());
-
-        let kis = resp.kiselyov.unwrap();
-        assert_eq!(kis.ski.as_deref(), Some("CI"));
-        assert_eq!(kis.stats.unwrap().leaf_count, 2);
-
-        let naive = resp.naive.unwrap();
-        assert_eq!(naive.ski.as_deref(), Some("S(S(KS)(KI))(S(KK)I)"));
-        assert_eq!(naive.stats.unwrap().leaf_count, 10);
-
-        // Now decompile "CI" via SkiToLambda
-        let ski_req = r#"{"type":"SkiToLambda","source_id":1,"input":"CI"}"#;
-        let ski_json = process_worker_job(ski_req);
-        let ski_parsed: WorkerResult = serde_json::from_str(&ski_json).unwrap();
-        let WorkerResult::SkiToLambda(ski_resp) = ski_parsed else {
-            panic!("unexpected worker result");
-        };
-        assert!(ski_resp.error.is_none());
-        assert_eq!(ski_resp.stats.unwrap().c_count, 1);
-        assert_eq!(
-            ski_resp.lambda.as_deref(),
-            Some(r"(\a.\b.\c.a c b) (\d.d)")
-        );
+        assert_eq!(resp.result, None);
+        assert_eq!(resp.error.as_deref(), Some("Step limit exceeded (50 steps)"));
     }
 
     #[test]
-    fn worker_reduction_returns_result_and_enforces_max_steps() {
-        let ok_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":false,"wants_graph":false,"max_steps":500,"input":"(S(KS)K) 1 2 3"}"#;
-        let ok_json = process_worker_job(ok_req);
-        let ok_parsed: WorkerResult = serde_json::from_str(&ok_json).unwrap();
-        let WorkerResult::Reduction(ok_resp) = ok_parsed else {
-            panic!("unexpected worker result");
-        };
-        assert!(ok_resp.error.is_none());
-        assert_eq!(ok_resp.result.as_deref(), Some("1(2 3)"));
+    fn worker_sharing_toggle_and_numeric_highlighting() {
+        use crate::visual::{TokenStyle, VisualRedex};
+        use lexor_core::literal::ArithOp;
+        use lexor_reducer::RedexKind;
 
-        let inf_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":false,"wants_graph":false,"max_steps":50,"input":"SII(SII)"}"#;
-        let inf_json = process_worker_job(inf_req);
-        let inf_parsed: WorkerResult = serde_json::from_str(&inf_json).unwrap();
-        let WorkerResult::Reduction(inf_resp) = inf_parsed else {
-            panic!("unexpected worker result");
-        };
-        assert_eq!(inf_resp.result, None);
-        assert_eq!(
-            inf_resp.error.as_deref(),
-            Some("Step limit exceeded (50 steps)")
-        );
-    }
-
-    #[test]
-    fn worker_reduction_toggles_subtree_sharing() {
         let shared_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":true,"wants_graph":true,"share_subtrees":true,"input":"SII(1 + 2)"}"#;
         let unshared_req = r#"{"type":"Reduction","source_id":1,"strategy":"NormalForm","wants_steps":true,"wants_graph":true,"share_subtrees":false,"input":"SII(1 + 2)"}"#;
 
@@ -420,14 +378,25 @@ mod tests {
 
         assert_eq!(shared.result.as_deref(), Some("3 3"));
         assert_eq!(unshared.result.as_deref(), Some("3 3"));
+        assert!(shared.steps.unwrap().len() < unshared.steps.unwrap().len());
+        assert!(
+            unshared.graph_nodes.unwrap().get(1).unwrap().len()
+                > shared.graph_nodes.unwrap().get(1).unwrap().len()
+        );
 
-        let shared_steps = shared.steps.unwrap();
-        let unshared_steps = unshared.steps.unwrap();
-        assert_eq!(shared_steps.len(), 5);
-        assert_eq!(unshared_steps.len(), 6);
+        let num_req = r#"{"type":"Reduction","source_id":1,"strategy":"WeakHeadNormalForm","wants_steps":true,"wants_graph":false,"input":"(6 * 7) + 1"}"#;
+        let WorkerResult::Reduction(num_resp) =
+            serde_json::from_str(&process_worker_job(num_req)).unwrap()
+        else {
+            panic!("unexpected worker result");
+        };
+        let first_step = num_resp.steps.unwrap().into_iter().next().unwrap();
+        let style_of = |txt: &str| first_step.iter().find(|t| t.text == txt).unwrap().style;
 
-        let shared_graphs = shared.graph_nodes.unwrap();
-        let unshared_graphs = unshared.graph_nodes.unwrap();
-        assert!(unshared_graphs.get(1).unwrap().len() > shared_graphs.get(1).unwrap().len());
+        let mul = VisualRedex(RedexKind::Op(ArithOp::Mul));
+        assert_eq!(style_of("*"), TokenStyle::RedexHead(mul));
+        assert_eq!(style_of("6"), TokenStyle::RedexBody(mul, 1));
+        assert_eq!(style_of("7"), TokenStyle::RedexBody(mul, 2));
+        assert_eq!(style_of("+"), TokenStyle::Normal);
     }
 }

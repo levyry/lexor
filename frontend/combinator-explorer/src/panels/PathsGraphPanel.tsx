@@ -11,7 +11,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 const EXPANSION_MODES: Array<[ExpansionMode, string]> = [
     ['none', 'Selected Only'],
-    ['normal', 'Expand Normal Order'],
+    ['normal', 'Expand Active Paths'],
     ['all', 'Expand All Nodes'],
 ];
 
@@ -199,7 +199,8 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
     const [hoveredOverlayEdge, setHoveredOverlayEdge] = useState<string | null>(null);
     const [hoveredCytoEdge, setHoveredCytoEdge] = useState<string | null>(null);
     const [showNormalOrder, setShowNormalOrder] = useState(true);
-        const [enableHighlighting, setEnableHighlighting] = useState(true);
+    const [showApplicativeOrder, setShowApplicativeOrder] = useState(true);
+    const [enableHighlighting, setEnableHighlighting] = useState(true);
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [expansionMode, setExpansionMode] = useState<ExpansionMode>('none');
     const [zoom, setZoom] = useState(1);
@@ -283,13 +284,14 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
     };
 
     const normalOrderIds = useMemo(() => collectPathNodes(source?.stateSpace, 'is_normal_order'), [source?.stateSpace]);
+    const applicativeOrderIds = useMemo(() => collectPathNodes(source?.stateSpace, 'is_applicative_order'), [source?.stateSpace]);
 
     const elements = useMemo(
         () => buildGraphElements(
             source?.stateSpace, selectedNodeId, expansionMode,
-            showNormalOrder, false, normalOrderIds, new Set<number>(), enableHighlighting
+            showNormalOrder, showApplicativeOrder, normalOrderIds, applicativeOrderIds, enableHighlighting
         ),
-        [source?.stateSpace, selectedNodeId, expansionMode, showNormalOrder, normalOrderIds, enableHighlighting]
+        [source?.stateSpace, selectedNodeId, expansionMode, showNormalOrder, showApplicativeOrder, normalOrderIds, applicativeOrderIds, enableHighlighting]
     );
 
     const spacing = useMemo(() => computeSpacing(source?.stateSpace, expansionMode), [source?.stateSpace, expansionMode]);
@@ -310,11 +312,11 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
             selector: 'edge',
             style: {
                 width: (ele: any) =>
-                    (showNormalOrder && ele.data('isNormalOrder')) ? 3 : 2,
+                    ((showNormalOrder && ele.data('isNormalOrder')) || (showApplicativeOrder && ele.data('isApplicativeOrder'))) ? 3 : 2,
                 'curve-style': 'bezier', 'arrow-scale': 1.2,
             },
         },
-    ] as cytoscape.StylesheetStyle[]), [showNormalOrder]);
+    ] as cytoscape.StylesheetStyle[]), [showNormalOrder, showApplicativeOrder]);
 
     useEffect(() => {
         if (!containerRef.current) return;
@@ -377,13 +379,13 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
     useEffect(() => {
         cyRef.current?.edges().forEach(edge => {
             const norm = showNormalOrder && edge.data('isNormalOrder');
-            const app = false;
+            const app = showApplicativeOrder && edge.data('isApplicativeOrder');
             const pc = pathColors(norm, app);
             const hov = activeEdgeId !== null && edge.id() === activeEdgeId;
             edge.style('line-color', hov ? '#22c55e' : pc ? pc.main : '#555');
             edge.style('target-arrow-color', hov ? '#22c55e' : pc ? pc.main : '#777');
         });
-    }, [activeEdgeId, showNormalOrder, elements]);
+    }, [activeEdgeId, showNormalOrder, showApplicativeOrder, elements]);
 
     const { displayTokens, activeTargetId } = useMemo(
         () => getDisplayTokens(source?.stateSpace, selectedNodeId, activeEdgeId, enableHighlighting),
@@ -405,7 +407,7 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
             box.style.left = `${nodePos.x - w / 2}px`;
         } else if (headRef.current && idleHeadsRef.current.has(activeTargetId)) {
             const idleW = idleWidthRef.current || w;
-            const dx = (idleHeadsRef.current.get(activeTargetId)! - idleW / 2) - (headRef.current.offsetLeft - w / 2);
+            const dx = ((idleHeadsRef.current.get(activeTargetId)! - idleW / 2) - (headRef.current.offsetLeft - w / 2)) * zoom;
             box.style.left = `${nodePos.x - w / 2 + dx}px`;
         } else {
             box.style.left = `${nodePos.x - w / 2}px`;
@@ -453,6 +455,10 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
                             <label className="flex items-center gap-2 cursor-pointer hover:text-white select-none">
                                 <input type="checkbox" checked={showNormalOrder} onChange={e => setShowNormalOrder(e.currentTarget.checked)} className="cursor-pointer" />
                                 Normal Order Path
+                            </label>
+                            <label className="flex items-center gap-2 cursor-pointer hover:text-white select-none">
+                                <input type="checkbox" checked={showApplicativeOrder} onChange={e => setShowApplicativeOrder(e.currentTarget.checked)} className="cursor-pointer" />
+                                Applicative Order Path
                             </label>
                             <label className="flex items-center gap-2 cursor-pointer hover:text-white select-none">
                                 <input type="checkbox" checked={enableHighlighting} onChange={e => setEnableHighlighting(e.currentTarget.checked)} className="cursor-pointer" />
@@ -523,6 +529,15 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
                         <span>Graph truncated at {source.stateSpace.nodes?.length ?? maxNodes} nodes</span>
                     </div>
                 )}
+
+                {source.stateSpace && (showNormalOrder || showApplicativeOrder) && (
+                    <div className="absolute bottom-3 left-3 z-10 flex flex-col gap-1 text-xs font-mono bg-[#1e1e1e]/90 border border-[#333] px-2.5 py-1.5 rounded pointer-events-none select-none">
+                        {showNormalOrder && (
+                            <div className="flex items-center gap-2">
+                                <div className="w-4 h-0.5 bg-[#ef4444]" />
+                                <span className="text-gray-400">Normal Order</span>
+                            </div>
+                        )}
                         {showApplicativeOrder && (
                             <div className="flex items-center gap-2">
                                 <div className="w-4 h-0.5 bg-[#3b82f6]" />
@@ -574,7 +589,8 @@ export const PathsGraphPanel = ({ sourceId, panelId: initialPanelId }: { sourceI
                         className="absolute z-10 pointer-events-auto font-mono flex items-center bg-[#1e1e1e] border border-blue-500 rounded px-2.5 h-[42px] text-white text-[15px] shadow-2xl whitespace-nowrap gap-x-[2px]"
                         style={{
                             top: nodePos.y,
-                            transform: 'translateY(-50%)',
+                            transform: `translateY(-50%) scale(${zoom})`,
+                            transformOrigin: 'center center',
                         }}
                     >
                         <RenderStepTokens

@@ -24,6 +24,8 @@ interface AppState {
     sources: Record<number, Source>;
     graphSteps: Record<string, number>;
     setGraphStep: (id: string, step: number) => void;
+    lambdaInputs: Record<string, string>;
+    setLambdaInput: (panelId: string, input: string) => void;
     activeGraphBySource: Record<number, string>;
     setActiveGraphForSource: (sourceId: number, panelId: string) => void;
     globalActiveGraph: string | null;
@@ -60,10 +62,12 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const useStore = create<AppState>()(persist((set, get) => ({
     sources: { 1: createDefaultSource(1) },
     graphSteps: {},
+    lambdaInputs: {},
     activeGraphBySource: {},
     globalActiveGraph: null,
 
     setGraphStep: (id, step) => set(s => ({ graphSteps: { ...s.graphSteps, [id]: step } })),
+    setLambdaInput: (panelId, input) => set(s => ({ lambdaInputs: { ...s.lambdaInputs, [panelId]: input } })),
     setActiveGraphForSource: (sourceId, panelId) => set(s => ({
         activeGraphBySource: { ...s.activeGraphBySource, [sourceId]: panelId },
         globalActiveGraph: panelId,
@@ -197,6 +201,7 @@ export const useStore = create<AppState>()(persist((set, get) => ({
             }])
         ),
         graphSteps: state.graphSteps,
+        lambdaInputs: state.lambdaInputs,
         activeGraphBySource: state.activeGraphBySource,
         globalActiveGraph: state.globalActiveGraph,
     }),

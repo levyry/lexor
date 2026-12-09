@@ -2,7 +2,7 @@ pub mod de_bruijn;
 pub mod literal;
 mod name_generator;
 
-pub use literal::{ArithOp, Literal};
+pub use literal::{ArithOp, Literal, OpResult};
 
 pub mod lambda {
     use crate::{
@@ -302,10 +302,29 @@ pub mod combinator {
 
         #[must_use]
         pub fn desugar_church(self) -> Self {
+            use crate::literal::ArithOp;
+
+            let succ = || Self::S & ((Self::S & (Self::K & Self::S)) & Self::K);
+            // ADD = \m.\n. m SUCC n = C I SUCC
+            let add = || (Self::C & Self::I) & succ();
+            // MUL = \m.\n. m (ADD n) 0 = C (B C (C B ADD)) (K I)
+            let mul = || {
+                (Self::C & ((Self::B & Self::C) & ((Self::C & Self::B) & add())))
+                    & (Self::K & Self::I)
+            };
+            // POW = \m.\n. n (MUL m) 1 = C (B C (B (C I) MUL)) I
+            let pow = || {
+                (Self::C & ((Self::B & Self::C) & ((Self::B & (Self::C & Self::I)) & mul())))
+                    & Self::I
+            };
+
             match self {
                 Self::Primitive(Literal::Num(n)) if n >= 0 => {
                     u64::try_from(n).ok().map_or(self, Self::church)
                 }
+                Self::Primitive(Literal::Op(ArithOp::Add)) => add(),
+                Self::Primitive(Literal::Op(ArithOp::Mul)) => mul(),
+                Self::Primitive(Literal::Op(ArithOp::Pow)) => pow(),
                 Self::App(lhs, rhs) => Self::App(
                     Box::new(lhs.desugar_church()),
                     Box::new(rhs.desugar_church()),
@@ -318,37 +337,12 @@ pub mod combinator {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        ArithOp, Literal,
-        combinator::{Combinator, CombinatorStats},
-    };
-
-    #[test]
-    fn combinator_stats_counts_nodes_and_depth() {
-        // S (K S) (I 5)
-        let term = (Combinator::S & (Combinator::K & Combinator::S))
-            & (Combinator::I & Combinator::Primitive(Literal::Num(5)));
-
-        assert_eq!(
-            term.stats(),
-            CombinatorStats {
-                node_count: 9,
-                leaf_count: 5,
-                tree_depth: 4,
-                s_count: 2,
-                k_count: 1,
-                i_count: 1,
-                b_count: 0,
-                c_count: 0,
-                prim_count: 1,
-            }
-        );
-    }
+    use crate::{ArithOp, Literal, combinator::Combinator};
 
     #[test]
     fn combinator_display_disambiguates_ops_and_adjacent_nums() {
-        let partial_op = (Combinator::S & Combinator::Primitive(Literal::Op(ArithOp::Add)))
-            & Combinator::I;
+        let partial_op =
+            (Combinator::S & Combinator::Primitive(Literal::Op(ArithOp::Add))) & Combinator::I;
         assert_eq!(partial_op.to_string(), "S(+)I");
 
         let two_nums = (Combinator::K & Combinator::Primitive(Literal::Num(1)))

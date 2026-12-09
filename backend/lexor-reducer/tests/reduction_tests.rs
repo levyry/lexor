@@ -60,3 +60,27 @@ fn relational_church_booleans_and_lazy_branching() {
         Ok("K".to_owned())
     );
 }
+
+#[test]
+fn church_desugar_handles_add_mul_pow() {
+    // 1 + 2 desugars and reduces directly to Church(3)
+    let add_1_2 = lexor_parser::parse_ski("1 + 2").unwrap().desugar_church();
+    assert_eq!(
+        SkiReductionStrat::NormalForm.reduce(&add_1_2.to_string()),
+        Ok(lexor_core::combinator::Combinator::church(3).to_string())
+    );
+
+    for (expr, expected) in [("2 + 3", "5"), ("2 * 3", "6"), ("2 ^ 3", "8"), ("2 ^ 0", "1")] {
+        let desugared = lexor_parser::parse_ski(expr).unwrap().desugar_church();
+        let reduced = SkiReductionStrat::NormalForm
+            .reduce(&desugared.to_string())
+            .unwrap();
+        let probe = format!("({reduced}) (+ 1) 0");
+        assert_eq!(
+            SkiReductionStrat::NormalForm.reduce(&probe),
+            Ok(expected.to_owned())
+        );
+    }
+    let sub = lexor_parser::parse_ski("5 - 2").unwrap().desugar_church();
+    assert!(sub.to_string().contains('-'));
+}

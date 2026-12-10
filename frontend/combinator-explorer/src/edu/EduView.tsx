@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Codicon } from '../components/Codicon';
 import { RenderStepTokens } from '../panels/WorksheetPanel';
 import { BIRD_DEFS, EDU_PROBLEMS } from './problems';
@@ -45,6 +45,8 @@ export const EduView = ({ onOpenInExplorer }: { onOpenInExplorer: (skiExpression
     const [state, setState] = useState<EduState>(loadEduState);
     const [outcomes, setOutcomes] = useState<Record<string, VerifyOutcome>>({});
     const [isChecking, setIsChecking] = useState(false);
+    const inputRef = useRef<HTMLInputElement>(null);
+    const nextBtnRef = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         try { localStorage.setItem(EDU_KEY, JSON.stringify(state)); } catch {}
@@ -70,6 +72,7 @@ export const EduView = ({ onOpenInExplorer }: { onOpenInExplorer: (skiExpression
     const selectProblem = (id: string) => {
         if (!unlockedIds.has(id)) return;
         setState(prev => ({ ...prev, activeProblemId: id }));
+        requestAnimationFrame(() => inputRef.current?.focus());
     };
 
     const handleCheck = async () => {
@@ -80,6 +83,9 @@ export const EduView = ({ onOpenInExplorer }: { onOpenInExplorer: (skiExpression
             setOutcomes(prev => ({ ...prev, [problem.id]: res }));
             if (res.passed) {
                 setState(prev => ({ ...prev, solved: { ...prev.solved, [problem.id]: currentInput.trim() } }));
+                if (EDU_PROBLEMS[activeIdx + 1]) {
+                    requestAnimationFrame(() => nextBtnRef.current?.focus());
+                }
             }
         } finally {
             setIsChecking(false);
@@ -179,6 +185,7 @@ export const EduView = ({ onOpenInExplorer }: { onOpenInExplorer: (skiExpression
 
                             <div className="flex items-center gap-2.5 pt-1">
                                 <input
+                                    ref={inputRef}
                                     type="text"
                                     value={currentInput}
                                     onInput={e => setState(prev => ({ ...prev, drafts: { ...prev.drafts, [problem.id]: e.currentTarget.value } }))}
@@ -193,7 +200,7 @@ export const EduView = ({ onOpenInExplorer }: { onOpenInExplorer: (skiExpression
                                 <button type="button" disabled={!prevProb || !unlockedIds.has(prevProb.id)} onClick={() => prevProb && selectProblem(prevProb.id)} className={btnCls}>
                                     Prev
                                 </button>
-                                <button type="button" disabled={!nextProb || !unlockedIds.has(nextProb.id)} onClick={() => nextProb && selectProblem(nextProb.id)} className={btnCls}>
+                                <button ref={nextBtnRef} type="button" disabled={!nextProb || !unlockedIds.has(nextProb.id)} onClick={() => nextProb && selectProblem(nextProb.id)} className={btnCls}>
                                     Next
                                 </button>
                             </div>
@@ -205,7 +212,7 @@ export const EduView = ({ onOpenInExplorer }: { onOpenInExplorer: (skiExpression
                                             {outcome.validationError}
                                         </div>
                                     ) : outcome.passed ? (
-                                        <div className="text-gray-200">Passed.</div>
+                                        <div className="text-gray-200">Correct!</div>
                                     ) : outcome.failedTest && (
                                         <div className="border border-[#444] bg-[#252526] rounded px-5 py-4 font-mono space-y-1.5">
                                             <div className="text-gray-400">Failed on: {outcome.failedTest.label}</div>

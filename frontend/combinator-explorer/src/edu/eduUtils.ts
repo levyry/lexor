@@ -25,121 +25,71 @@ export function validateAndExpandInput(
     problem: EduProblem
 ): { ok: true; expanded: string } | { ok: false; error: string } {
     const trimmed = rawInput.trim();
-    if (!trimmed) {
-        return { ok: false, error: 'Enter a combinator expression.' };
-    }
+    if (!trimmed) return { ok: false, error: 'Enter a combinator expression.' };
 
-    const allowedSummary = [
+    const allowed = [
         ...problem.allowedBirds,
         ...(problem.allowedOps ?? []),
         ...(problem.allowNumbers ? ['0-9'] : []),
     ].join(', ');
+    const err = (msg: string) => ({ ok: false as const, error: `${msg} Allowed: ${allowed}` });
 
-    const bracketStack: string[] = [];
+    let depth = 0;
     let expanded = '';
 
     for (let i = 0; i < trimmed.length; i++) {
         const ch = trimmed[i];
-
-        if (/\s/.test(ch)) {
+        if (/\s/.test(ch)) { expanded += ch; continue; }
+        if (ch === '(') { depth++; expanded += ch; continue; }
+        if (ch === ')') {
+            if (depth === 0) return { ok: false, error: "Unmatched ')' in expression." };
+            depth--;
             expanded += ch;
             continue;
         }
-
-        if (ch === '(' || ch === '[') {
-            bracketStack.push(ch === '(' ? ')' : ']');
-            expanded += ch;
-            continue;
-        }
-
-        if (ch === ')' || ch === ']') {
-            const expectedClose = bracketStack.pop();
-            if (expectedClose !== ch) {
-                return { ok: false, error: `Unmatched '${ch}' in expression.` };
-            }
-            expanded += ch;
-            continue;
-        }
-
         if (/[a-zA-Z]/.test(ch)) {
             const upper = ch.toUpperCase();
             if (!problem.allowedBirds.includes(upper)) {
                 const known = BIRD_DEFS[upper];
-                if (known) {
-                    return {
-                        ok: false,
-                        error: `'${upper}' (${known.name}) is not allowed here. Allowed: ${allowedSummary}`,
-                    };
-                }
-                return {
-                    ok: false,
-                    error: `Unknown symbol '${ch}'. Allowed: ${allowedSummary}`,
-                };
+                return err(known ? `'${upper}' (${known.name}) is not allowed here.` : `Unknown symbol '${ch}'.`);
             }
-            const def = BIRD_DEFS[upper];
-            expanded += def ? def.skibc : upper;
+            expanded += BIRD_DEFS[upper]?.skibc ?? upper;
             continue;
         }
-
         if (/[0-9]/.test(ch)) {
-            if (!problem.allowNumbers) {
-                return {
-                    ok: false,
-                    error: `Number literals are not allowed here. Allowed: ${allowedSummary}`,
-                };
-            }
+            if (!problem.allowNumbers) return err('Number literals are not allowed here.');
             expanded += ch;
             continue;
         }
-
-        if ('+-*/^=<>'.includes(ch)) {
-            if (!problem.allowedOps?.includes(ch)) {
-                return {
-                    ok: false,
-                    error: `Operator '${ch}' is not allowed here. Allowed: ${allowedSummary}`,
-                };
-            }
+        if (trimmed.startsWith('==', i)) {
+            if (!problem.allowedOps?.includes('==')) return err("Operator '==' is not allowed here.");
+            expanded += '==';
+            i++;
+            continue;
+        }
+        if ('+-*/^<>'.includes(ch)) {
+            if (!problem.allowedOps?.includes(ch)) return err(`Operator '${ch}' is not allowed here.`);
             expanded += ch;
             continue;
         }
-
-        return {
-            ok: false,
-            error: `Unexpected character '${ch}'. Allowed: ${allowedSummary}`,
-        };
+        return err(`Unexpected character '${ch}'.`);
     }
 
-    if (bracketStack.length > 0) {
-        return {
-            ok: false,
-            error: `Unclosed parenthesis — expected '${bracketStack[bracketStack.length - 1]}'.`,
-        };
-    }
-
+    if (depth > 0) return { ok: false, error: "Unclosed parenthesis, expected ')'." };
     return { ok: true, expanded };
 }
 
-export async function verifyProblemSolution(
-    rawInput: string,
-    problem: EduProblem
-): Promise<VerifyOutcome> {
+export async function verifyProblemSolution(rawInput: string, problem: EduProblem): Promise<VerifyOutcome> {
     const validated = validateAndExpandInput(rawInput, problem);
     if (!validated.ok) {
-        return {
-            passed: false,
-            expandedSki: null,
-            validationError: validated.error,
-            failedTest: null,
-            steps: [],
-        };
+        return { passed: false, expandedSki: null, validationError: validated.error, failedTest: null, steps: [] };
     }
 
     const { expanded } = validated;
     let firstSteps: any[][] = [];
 
-    for (let idx = 0; idx < problem.testCases.length; idx++) {
-        const tc = problem.testCases[idx];
-        const expr = `(${expanded}) ${tc.args}`;
+    for (let i = 0; i < problem.testCases.length; i++) {
+        const tc = problem.testCases[i];
         try {
             const resp = await runWorkerTask({
                 type: 'Reduction',
@@ -149,17 +99,13 @@ export async function verifyProblemSolution(
                 wants_graph: false,
                 desugar_church: false,
                 max_steps: MAX_VERIFY_STEPS,
-                input: expr,
+                input: `(${expanded}) ${tc.args}`,
             });
 
-            const steps: any[][] = Array.isArray(resp.steps)
-                ? resp.steps.slice(0, MAX_DISPLAY_STEPS)
-                : [];
-            if (idx === 0) {
-                firstSteps = steps;
-            }
+            const steps: any[][] = Array.isArray(resp.steps) ? resp.steps.slice(0, MAX_DISPLAY_STEPS) : [];
+            if (i === 0) firstSteps = steps;
 
-            if (resp.error) {
+            if (resp.error || (resp.result ?? '') !== tc.expected) {
                 return {
                     passed: false,
                     expandedSki: expanded,
@@ -167,49 +113,22 @@ export async function verifyProblemSolution(
                     failedTest: {
                         label: tc.label,
                         expected: tc.expected,
-                        actual: null,
-                        error: resp.error,
+                        actual: resp.error ? null : (resp.result ?? ''),
+                        error: resp.error ?? null,
                     },
                     steps,
                 };
             }
-
-            const actual = resp.result ?? '';
-            if (actual !== tc.expected) {
-                return {
-                    passed: false,
-                    expandedSki: expanded,
-                    validationError: null,
-                    failedTest: {
-                        label: tc.label,
-                        expected: tc.expected,
-                        actual,
-                        error: null,
-                    },
-                    steps,
-                };
-            }
-        } catch (err: any) {
+        } catch (e: any) {
             return {
                 passed: false,
                 expandedSki: expanded,
                 validationError: null,
-                failedTest: {
-                    label: tc.label,
-                    expected: tc.expected,
-                    actual: null,
-                    error: err?.message || String(err),
-                },
+                failedTest: { label: tc.label, expected: tc.expected, actual: null, error: e?.message || String(e) },
                 steps: [],
             };
         }
     }
 
-    return {
-        passed: true,
-        expandedSki: expanded,
-        validationError: null,
-        failedTest: null,
-        steps: firstSteps,
-    };
+    return { passed: true, expandedSki: expanded, validationError: null, failedTest: null, steps: firstSteps };
 }

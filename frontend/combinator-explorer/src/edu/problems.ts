@@ -56,7 +56,7 @@ export const EDU_TRACKS = [
 ] as const;
 
 export const EDU_PROBLEMS: EduProblem[] = [
-    // --- Core Basis ---
+    // Core Basis
     {
         id: 'identity',
         number: 1,
@@ -121,7 +121,7 @@ export const EDU_PROBLEMS: EduProblem[] = [
         ],
     },
 
-    // --- Composition & Permutation ---
+    // Composition & Permutation
     {
         id: 'dove',
         number: 5,
@@ -240,7 +240,7 @@ export const EDU_PROBLEMS: EduProblem[] = [
         ],
     },
 
-    // --- Duplication ---
+    // Duplication
     {
         id: 'mockingbird',
         number: 13,
@@ -316,7 +316,7 @@ export const EDU_PROBLEMS: EduProblem[] = [
         ],
     },
 
-    // --- Fixed Points ---
+    // Fixed Points
     {
         id: 'owl',
         number: 18,
@@ -362,7 +362,7 @@ export const EDU_PROBLEMS: EduProblem[] = [
         ],
     },
 
-    // --- Booleans & Church Numerals ---
+    // Booleans & Church Numerals
     {
         id: 'bool_not',
         number: 21,
@@ -475,7 +475,7 @@ export const EDU_PROBLEMS: EduProblem[] = [
         ],
     },
 
-    // --- Arithmetic ---
+    // Arithmetic
     {
         id: 'arith_double',
         number: 28,

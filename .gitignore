@@ -3,3 +3,7 @@ target/
 *.code-workspace
 
 /uni
+/benchmarks/target/
+/benchmarks/data/
+/benchmarks/plots/
+*.zip

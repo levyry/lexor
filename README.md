@@ -1,6 +1,16 @@
-# Lexor
+# Combinator Explorer
 
 An interactive, visual way to learn about SKI- and lambda-calculus.
+
+## Usage
+
+Running the following command will start a local instance listening on port 5173:
+
+```bash
+docker compose up -d
+```
+
+access it by going to http://localhost:5173/ for example.
 
 ## Resources
 
